@@ -1,0 +1,39 @@
+# Local pinned dependencies and build products
+.deps/
+build/
+nimcache/
+rnimcache/
+dnimcache/
+nimbledeps/
+
+# Compiled binaries and libraries
+*.o
+*.obj
+*.a
+*.lib
+*.exe
+*.dll
+*.so
+*.dylib
+*.dSYM/
+*.pdb
+*.ilk
+*.exp
+/tabora
+/src/tabora
+
+# Generated demo database and SQLite side files
+examples/shop.db
+*.db-wal
+*.db-shm
+
+# Test scratch space
+tests/tmp/
+
+# Editor / OS noise
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*~
+*.log
