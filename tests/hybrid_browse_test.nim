@@ -67,6 +67,10 @@ proc assertContinuousRows() =
     let row = ItemRenderer(child)
     doAssert abs(row.height() - rowHeight) < 0.5,
       "row height=" & $row.height() & " layout height=" & $rowHeight
+    for cell in row.childComponents:
+      if cell of ItemRenderer:
+        doAssert abs(cell.height() - row.height()) < 0.5,
+          "cell height=" & $cell.height() & " row height=" & $row.height()
     if i > 0:
       let previous = ItemRenderer(contents.childComponents[i - 1])
       doAssert row.itemIndex == previous.itemIndex + 1

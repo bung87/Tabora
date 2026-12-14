@@ -50,7 +50,8 @@ proc showFormDialog*(title, description: string, fields: seq[FormField],
       let area = newTextArea(field.value)
       area.id = "formField" & $i
       area.width = px(450.0)
-      area.height = 96
+      area.height = px(160.0)
+      area.customStyle.minHeight = some(px(160.0))
       area.wrap = true
       if field.placeholder.len > 0: area.placeholder = field.placeholder
       discard row.addComponent(area)
@@ -73,7 +74,10 @@ proc showFormDialog*(title, description: string, fields: seq[FormField],
 
   let scroll = newScrollView()
   scroll.width = px(460.0)
-  scroll.height = px(float(min(360, max(90, fields.len * 58))))
+  var desiredFormHeight = fields.len * 58
+  for field in fields:
+    if field.multiline: desiredFormHeight += 172
+  scroll.height = px(float(min(360, max(90, desiredFormHeight))))
   scroll.addClass("form-scroll")
   discard scroll.addComponent(form)
   discard content.addComponent(scroll)
@@ -87,6 +91,8 @@ proc showFormDialog*(title, description: string, fields: seq[FormField],
       else: values.add TextField(input).text
     if not onOk.isNil: onOk(values))
   result.showDialog(true)
+  if inputs.len == 1 and inputs[0] of TextArea:
+    TextArea(inputs[0]).focus = true
 
 proc showTextDialog*(title, description, value: string,
                      onOk: proc(text: string)): Dialog =

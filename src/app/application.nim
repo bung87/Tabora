@@ -100,10 +100,10 @@ proc buildSidebarModel(app: TaboraApp): SidebarModel =
                                  icon: scaledIcon("icons/16/view-list-text.png"))
   for idx in app.state.schema.indexes:
     result.indexes.add SidebarNode(kind: "index", name: idx.name, tableName: idx.tableName,
-                                   icon: scaledIcon("icons/16/index.svg"))
+                                   icon: scaledIcon("icons/16/index.png"))
   for trg in app.state.schema.triggers:
     result.triggers.add SidebarNode(kind: "trigger", name: trg.name, tableName: trg.tableName,
-                                    icon: scaledIcon("icons/16/system-run.png"))
+                                    icon: scaledIcon("icons/16/trigger.png"))
 
 proc showNoTable(app: TaboraApp) =
   app.window.showBrowseEmpty("No table selected",
@@ -608,13 +608,14 @@ proc editCellAt(app: TaboraApp, rowIndex, colIndex: int) =
   if colIndex < 0 or colIndex >= table.columns.len: return
   let colInfo = table.columns[colIndex]
   let current = app.state.browse.rows[rowIndex][colIndex]
+  let declaredType = colInfo.declaredType.toUpperAscii()
   var initial = ""
-  var multiline = false
+  var multiline = "TEXT" in declaredType or "CLOB" in declaredType
   case current.kind
   of dbNull: discard
   of dbText:
     initial = current.textVal
-    multiline = initial.contains("\n")
+    multiline = true
   else: initial = $current
 
   var label = colInfo.name

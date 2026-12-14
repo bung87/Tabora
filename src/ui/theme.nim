@@ -286,6 +286,7 @@ const TaboraCss = """
 .structure-grid .compounditemrenderer > .itemrenderer,
 .browse-grid .compounditemrenderer > .itemrenderer,
 .sql-grid .compounditemrenderer > .itemrenderer {
+    height: 100%;
     padding: 2px 6px;
     border-right: 1px solid #eeeeee;
 }
@@ -384,6 +385,11 @@ const TaboraCss = """
     font-size: 12px;
 }
 
+.textfield {
+    padding-top: 5px;
+    padding-bottom: 1px;
+}
+
 .textfield:active, .dropdown:active {
     border-color: #6f95bb;
 }
@@ -396,11 +402,6 @@ const TaboraCss = """
 .dialog .dialog-title {
     background-color: #f2f2f2;
     border-bottom: 1px solid #c9c9c9;
-}
-
-.dialog .dialog-footer {
-    background-color: #f7f7f7;
-    border-top: 1px solid #d2d2d2;
 }
 
 .dialog .dialog-footer-container {

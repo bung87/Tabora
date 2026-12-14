@@ -187,7 +187,7 @@ const MainLayout = """
     <button id="tbRefresh" icon="icons/22/view-refresh.png" styleName="toolbutton" tooltip="Refresh (F5)"/>
     <verticalrule styleName="toolbar-separator" verticalAlign="center"/>
     <button id="tbCreateTable" icon="icons/22/insert-table.png" styleName="toolbutton" tooltip="Create Table"/>
-    <button id="tbCreateIndex" icon="icons/22/index.svg" styleName="toolbutton" tooltip="Create Index"/>
+    <button id="tbCreateIndex" icon="icons/22/index.png" styleName="toolbutton" tooltip="Create Index"/>
     <verticalrule styleName="toolbar-separator" verticalAlign="center"/>
     <button id="tbExecuteSql" icon="icons/22/utilities-terminal.png" styleName="toolbutton" tooltip="Execute SQL"/>
   </hbox>
@@ -220,8 +220,8 @@ const MainLayout = """
             <verticalrule styleName="status-separator" verticalAlign="center"/>
             <label text="Filter:" styleName="form-label" verticalAlign="center"/>
             <textfield id="browseFilter" width="150" placeholder="Search all columns" verticalAlign="center"/>
-            <button id="browseSearch" icon="icons/16/edit-find.png" styleName="iconbutton" tooltip="Apply filter" verticalAlign="center"/>
-            <button id="browseClear" icon="icons/16/edit-clear.png" styleName="iconbutton" tooltip="Clear filter" verticalAlign="center"/>
+            <button id="browseSearch" icon="icons/16/filter.png" styleName="iconbutton" tooltip="Apply filter" verticalAlign="center"/>
+            <button id="browseClear" icon="icons/16/clear_filter.png" styleName="iconbutton" tooltip="Clear filter" verticalAlign="center"/>
             <spacer width="100%"/>
             <button id="browseAdd" icon="icons/16/insert-table-row.png" styleName="iconbutton" tooltip="Insert row" verticalAlign="center"/>
             <button id="browseDelete" icon="icons/16/edit-delete.png" styleName="iconbutton" tooltip="Delete selected row" verticalAlign="center"/>
@@ -536,11 +536,11 @@ proc setSidebar*(w: MainWindow, model: SidebarModel) =
     }))
     w.indexesNode = w.dbRootNode.addNode(obj({
       "text": v("Indexes"), "name": v("Indexes"), "kind": v("group"),
-      "tableName": v(""), "icon": v(scaledIcon("icons/16/index.svg"))
+      "tableName": v(""), "icon": v(scaledIcon("icons/16/index.png"))
     }))
     w.triggersNode = w.dbRootNode.addNode(obj({
       "text": v("Triggers"), "name": v("Triggers"), "kind": v("group"),
-      "tableName": v(""), "icon": v(scaledIcon("icons/16/system-run.png"))
+      "tableName": v(""), "icon": v(scaledIcon("icons/16/trigger.png"))
     }))
 
     addNodes(w.tablesNode, model.tables)

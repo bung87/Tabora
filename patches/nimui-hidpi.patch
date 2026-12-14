@@ -237,3 +237,66 @@ index f77a4b3..bd275cb 100644
  
    let clipW = min(self.contents.width(), uSize.width)
    let inset = if self.verticalConstraint.isNil: 0.0 else: self.verticalConstraint()
+diff --git a/src/ui/backend/input_impl.nim b/src/ui/backend/input_impl.nim
+index 347c42e..f711df1 100644
+--- a/src/ui/backend/input_impl.nim
++++ b/src/ui/backend/input_impl.nim
+@@ -87,6 +87,14 @@ proc hasComponentOver(refc: Component, x, y: float): bool =
+   if arr.len == 0: return false
+   not hasChildRecursive(refc, arr[^1])
+ 
++proc blockedByModalOverlay(c: Component): bool =
++  let roots = screen.instance().rootComponents
++  let rootIndex = roots.find(findRootComponent(c))
++  if rootIndex < 0: return false
++  for i in rootIndex + 1 .. roots.high:
++    if roots[i].id == "modal-background" and not roots[i].hidden: return true
++  false
++
+ proc walkAll(fn: proc(c: Component)) =
+   proc walk(c: Component, fn: proc(c: Component)) =
+     fn(c)
+@@ -208,7 +216,8 @@ proc handleMouseWheel*(delta: float, x, y: float) =
+   ev.delta = d
+   scr.dispatch(ev)
+   walkAll(proc(c: Component) =
+-    if c.hasEvent(EventMouseWheel) and c.inBounds(c.lastMouseX, c.lastMouseY):
++    if c.hasEvent(EventMouseWheel) and c.inBounds(c.lastMouseX, c.lastMouseY) and
++       not blockedByModalOverlay(c):
+       let e = mkMouse(EventMouseWheel, c.lastMouseX, c.lastMouseY)
+       e.delta = d
+       c.dispatch(e))
+diff --git a/src/ui/backend/text_base.nim b/src/ui/backend/text_base.nim
+index 83054b5..0f06963 100644
+--- a/src/ui/backend/text_base.nim
++++ b/src/ui/backend/text_base.nim
+@@ -32,12 +32,14 @@ proc isComponentInvalid*(self: TextBase, flag: InvalidationFlag = InvalidationFl
+ 
+ proc invalidateComponent*(self: TextBase, flag: InvalidationFlag = InvalidationFlag.All) =
+   if self.parentComponent.isNil: return
++  let displayFlag = if self of TextInput: InvalidationFlag.TextInput
++                    else: InvalidationFlag.TextDisplay
+   if flag == InvalidationFlag.All:
+     self.isAllInvalid = true
+-    self.parentComponent.invalidateComponent(InvalidationFlag.TextDisplay)
++    self.parentComponent.invalidateComponent(displayFlag)
+   elif flag notin self.invFlags:
+     self.invFlags.incl flag
+-    self.parentComponent.invalidateComponent(InvalidationFlag.TextDisplay)
++    self.parentComponent.invalidateComponent(displayFlag)
+ 
+ proc validateComponentInternal(self: TextBase) =
+   let dataInvalid = self.isComponentInvalid(InvalidationFlag.Data)
+diff --git a/src/ui/backend/renderer/pixie/text_field.nim b/src/ui/backend/renderer/pixie/text_field.nim
+index 80e3551..b6223ec 100644
+--- a/src/ui/backend/renderer/pixie/text_field.nim
++++ b/src/ui/backend/renderer/pixie/text_field.nim
+@@ -602,7 +602,7 @@ proc mouseDownAt*(self: TextField, x, y: float) =
+     self.caret.row = pos.row
+     self.caret.column = pos.column
+     self.scrollToCaret()
+-    if currentFocus != nil: currentFocus.onFocus()
++    self.onFocus()
+     self.mouseDown = true
+     self.mouseDownPos = pos
+   else:

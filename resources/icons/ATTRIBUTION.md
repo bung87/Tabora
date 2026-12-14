@@ -51,7 +51,8 @@ symlinks; the target artwork was fetched and stored under a stable local name.
 | `icons/16/help-contents.png` | `actions/help-contents.png` | Documentation |
 | `icons/16/help-about.png` | `actions/help-about.png` | About |
 | `icons/*/sqlite.png` | `mimetypes/application-vnd.oasis.opendocument.database.png` | Generic database identity (the upstream SQLite entry points here) |
-| `icons/*/index.svg` | `simbolicActions/*/actions/database-index.svg` | Indexes / create index |
 
-The upstream index SVG is the symbolic (monochrome) Oxygen artwork. It is used
-only where Oxygen has no colorful index icon at that size.
+The `icons/*/index.png`, `icons/*/trigger.png`, `icons/*/filter.png`, and
+`icons/*/clear_filter.png` files are rasterized from user-provided SVG artwork.
+PNG output preserves the intended colors, gradients, and filters consistently
+at normal and HiDPI sizes.

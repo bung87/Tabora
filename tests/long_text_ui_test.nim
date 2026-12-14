@@ -8,7 +8,11 @@ import ui/core/[component, item_renderer]
 import ui/core/screen
 import ui/containers/table_view
 import ui/containers/scroll_view
-import ui/components/label
+import ui/containers/dialogs/[dialog, dialog_button]
+import ui/components/[label, text_area, vertical_scroll]
+import ui/backend/input_impl
+import ui/backend/text_input_hooks
+import ui/backend/renderer/pixie/text_field as pixieTextField
 import ui/backend/screen_impl
 import ui/backend/embedded_assets
 import ../src/ui/theme
@@ -69,6 +73,65 @@ for pos in [500.0, 5000.0, 20000.0, 50000.0]:
   tv.vscrollPos = pos
   settle()
   renderScreen(img)
+
+# TEXT cells always use a reasonably tall, scrollable multiline editor.
+app.window.actions.onCellDoubleClicked(0, 1)
+settle()
+doAssert scr.rootComponents.len > 0 and scr.rootComponents[^1] of Dialog
+let dlg = Dialog(scr.rootComponents[^1])
+let editor = findComponent[TextArea](dlg, "formField0")
+doAssert editor != nil, "TEXT cell should use a multiline editor"
+doAssert editor.height() >= 160.0, "editor height=" & $editor.height()
+let editorScroll = findComponent[VerticalScroll](editor, "textarea-vscroll", recursive = false)
+doAssert editorScroll != nil, "long TEXT value should have a vertical scrollbar"
+doAssert editor.focus(), "TEXT editor should be focused when the dialog opens"
+doAssert pixieTextField.isActive(editor.getTextInput().tf), "TEXT backend editor should be active on open"
+let textOnOpen = editor.text
+handleTextInput("A")
+settle()
+doAssert editor.text != textOnOpen and editor.text.contains("A"),
+  "focused TEXT editor should accept input without requiring another click"
+
+# The modal overlay must prevent the table underneath from consuming the wheel.
+let backgroundX = tv.screenLeft() + 50.0
+let backgroundY = tv.screenTop() + tv.height() - 40.0
+handleMouseMove(backgroundX, backgroundY)
+let tableScrollBefore = tv.vscrollPos()
+handleMouseWheel(1.0, backgroundX, backgroundY)
+settle(1)
+doAssert tv.vscrollPos() == tableScrollBefore,
+  "background table scrolled from " & $tableScrollBefore & " to " & $tv.vscrollPos()
+
+# The same wheel gesture inside the dialog scrolls the text editor.
+let editorX = editor.screenLeft() + editor.width() / 2.0
+let editorY = editor.screenTop() + editor.height() / 2.0
+handleMouseMove(editorX, editorY)
+let editorScrollBefore = editorScroll.pos
+handleMouseWheel(1.0, editorX, editorY)
+settle()
+doAssert editorScroll.pos > editorScrollBefore,
+  "editor scroll stayed at " & $editorScroll.pos
+doAssert editor.getTextInput().tf.scrollTop == int(editorScroll.pos),
+  "renderer scrollTop=" & $editor.getTextInput().tf.scrollTop & " scrollbar=" & $editorScroll.pos
+
+# Clicking the text area must focus the native editor and accept text input.
+renderScreen(img)
+handleMouseButton(true, mouseLeft, editorX, editorY)
+handleMouseButton(false, mouseLeft, editorX, editorY)
+settle()
+doAssert editor.focus(), "TEXT editor did not receive component focus"
+doAssert pixieTextField.isActive(editor.getTextInput().tf), "TEXT backend editor is not active"
+let textBeforeInput = editor.text
+handleTextInput("X")
+settle()
+doAssert editor.text != textBeforeInput and editor.text.contains("X"),
+  "TEXT input did not change the editor value"
+renderScreen(img)
+img.writeFile("/tmp/tabora_edit_cell_text.png")
+dlg.hideDialog(DialogButtonOk)
+settle()
+doAssert app.state.browse.rows[0][1].textVal.contains("X"),
+  "OK should save the edited TEXT value"
 
 discard app.closeDatabase()
 removeFile(dbPath)

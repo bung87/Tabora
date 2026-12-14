@@ -139,6 +139,12 @@ blurry. Tabora applies a small, documented local patch
 7. Virtual scroll contents keep a zero vertical clip offset because their row
    positions already include the scroll offset. This prevents double-offset
    rendering and blank viewports while scrolling.
+8. Mouse-wheel events do not reach roots below a modal overlay. Scrollable
+   controls inside the active dialog continue to receive them.
+9. Text inputs invalidate the text-input display pipeline instead of the plain
+   text-display pipeline, so scrollbar changes reach the editor's `scrollTop`.
+10. Clicking a text editor focuses that editor instead of reactivating the
+    previously focused field.
 
 The scale is detected at startup. Moving the window to a display with a different
 DPI requires restarting the application.
