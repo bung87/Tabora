@@ -10,7 +10,7 @@ import ui/layouts/vertical_virtual_layout
 import ui/components/[button, label, image, text_field, text_area, drop_down]
 import ui/components/column
 import ui/data/data_source
-import ui/containers/menus/[menu_bar, menu, menu_item]
+import ui/containers/menus/[menu_bar, menu, menu_item, menu_separator]
 import ui/containers/dialogs/dialogs
 import ui/containers/dialogs/dialog_button
 import ui/backend/message_box_base
@@ -41,6 +41,7 @@ type
     onOpenDatabase*: proc()
     onNewDatabase*: proc()
     onOpenRecent*: proc(path: string)
+    onClearRecent*: proc()
     onCloseDatabase*: proc()
     onExit*: proc()
     onSaveChanges*: proc()
@@ -309,6 +310,12 @@ proc buildRecentMenu(w: MainWindow) =
     item.registerEvent(EventClick, proc(e: MouseEvent) =
       if not w.actions.onOpenRecent.isNil: w.actions.onOpenRecent(captured))
     discard w.recentMenu.addComponent(item)
+  discard w.recentMenu.addComponent(newMenuSeparator())
+  let clearItem = newMenuItem("Clear Recent Databases", v(scaledIcon("icons/16/edit-clear.png")))
+  clearItem.id = "recentClear"
+  clearItem.registerEvent(EventClick, proc(e: MouseEvent) =
+    if not w.actions.onClearRecent.isNil: w.actions.onClearRecent())
+  discard w.recentMenu.addComponent(clearItem)
 
 proc setSidebar*(w: MainWindow, model: SidebarModel)
 proc highlightSelectedCell*(w: MainWindow)

@@ -67,6 +67,8 @@ scripts/run_all.sh
 
 - `tests/db_test.nim` — real SQLite file: schema, parameters, paging, CRUD,
   transactions, error paths, query caps and reopening.
+- `tests/recent_test.nim` — recent databases stored as JSON bookmarks, ordering,
+  stale-entry pruning, clearing, reload and legacy `recent.txt` migration.
 - `tests/app_integration_test.nim` — opens the real sample database through the
   application controller, checks the sidebar/filter/grid wiring and executes SQL.
 - `tests/long_text_ui_test.nim` — 300 rows of ~15 KB text: grid previews stay
@@ -93,7 +95,8 @@ DYLD_LIBRARY_PATH="$(brew --prefix sdl3)/lib" build/tabora
 src/tabora.nim              composition root, resource roots, UI scale, window loop
 src/app/application.nim     actions and UI↔database orchestration
 src/app/state.nim           application state (no NimUI imports)
-src/app/recent.nim          recent databases + preferences
+src/app/recent.nim          recent databases (JSON bookmarks) + preferences
+src/app/security_scoped_bookmarks.nim  macOS security-scoped file bookmarks
 src/database/               driver contract, shared values/schema, records
 src/database/sqlite/        explicit SQLite C API bindings + driver
 src/ui/main_window.nim      shell and view updates

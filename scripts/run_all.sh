@@ -8,7 +8,7 @@ mkdir -p build/tests
 
 "$ROOT/scripts/make_sample_db.sh"
 
-for test_name in db_test app_integration_test long_text_ui_test hybrid_browse_test render_hidpi_test render_test; do
+for test_name in db_test recent_test app_integration_test long_text_ui_test hybrid_browse_test render_hidpi_test render_test; do
   echo "==> $test_name"
   nim c -d:release --noNimblePath -o:"build/tests/$test_name" "tests/$test_name.nim"
   "build/tests/$test_name"

@@ -130,7 +130,8 @@ src/
   app/
     application.nim             composition root + SQLite actions
     state.nim                   UI-independent application state
-    recent.nim                  recent database list (per-user config)
+    recent.nim                  recent database list (JSON bookmarks, per-user config)
+    security_scoped_bookmarks.nim  macOS security-scoped file bookmarks
   database/
     types.nim                   DbValue, schema, query result, DbError
     driver.nim                  small driver contract (4 future targets)

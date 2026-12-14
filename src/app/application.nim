@@ -418,7 +418,7 @@ proc doOpen(app: TaboraApp, path: string, createNew: bool) =
 
     app.state.settings.error = ""
     app.state.settings.rememberDatabase(path)
-    app.window.setRecentDatabases(app.state.settings.recent)
+    app.window.setRecentDatabases(app.state.settings.recentPaths)
 
     app.applySchemaUi()
 
@@ -961,16 +961,42 @@ proc about(app: TaboraApp) =
     "SQLite is the tested driver. libSQL, DuckDB and Turso are planned, not claimed.")
 
 proc chooseRecent(app: TaboraApp, path: string) =
-  if not fileExists(path):
-    app.window.showError("The recent database no longer exists at:\n" & path, "Recent Databases")
+  let index = app.state.settings.recentIndex(path)
+  if index < 0:
     return
-  app.openDatabase(path, false)
+  app.state.settings.error = ""
+  let opened = app.state.settings.openRecent(index)
+  app.window.setRecentDatabases(app.state.settings.recentPaths)
+  let configError = app.state.settings.error
+  app.state.settings.error = ""
+  case opened.status
+  of rosSuccess:
+    if configError.len > 0:
+      app.window.showInfo(configError, "Recent Databases")
+    app.openDatabase(opened.path, false)
+  of rosFileNotFound, rosBookmarkInvalid:
+    var message = opened.message
+    if configError.len > 0:
+      message.add "\n" & configError
+    app.window.showError(message, "Recent Databases")
+  of rosInvalidIndex:
+    discard
+
+proc clearRecent(app: TaboraApp) =
+  app.state.settings.error = ""
+  app.state.settings.clearRecent()
+  app.window.setRecentDatabases(app.state.settings.recentPaths)
+  if app.state.settings.error.len > 0:
+    let message = app.state.settings.error
+    app.state.settings.error = ""
+    app.window.showInfo(message, "Recent Databases")
 
 proc browseAdd(app: TaboraApp) = app.addRow()
 proc browseDelete(app: TaboraApp) = app.deleteSelectedRow()
 
 proc install*(app: TaboraApp) =
   discard screen.instance().addComponent(app.window.rootComponent())
+  app.window.setRecentDatabases(app.state.settings.recentPaths)
   app.resetUi()
   if app.state.settings.error.len > 0:
     let message = app.state.settings.error
@@ -987,6 +1013,7 @@ proc newTaboraApp*(quitHook: proc(): void = nil): TaboraApp =
   actions.onOpenDatabase = proc() = self.chooseOpen()
   actions.onNewDatabase = proc() = self.chooseNew()
   actions.onOpenRecent = proc(path: string) = self.chooseRecent(path)
+  actions.onClearRecent = proc() = self.clearRecent()
   actions.onCloseDatabase = proc() = self.closeWithPrompt(proc() = discard)
   actions.onExit = proc() = self.exitApp()
   actions.onSaveChanges = proc() = self.saveChanges()
