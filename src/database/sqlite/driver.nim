@@ -160,6 +160,9 @@ method open*(self: SqliteDriver, path: string, createNew: bool) =
   try:
     discard sqlite3_busy_timeout(self.db, 5000)
     discard self.runInternal("PRAGMA foreign_keys = ON", @[], 0)
+    # macOS ships SQLite with legacy ALTER TABLE RENAME behavior; use the
+    # modern semantics so renaming a table updates views, triggers and FKs.
+    discard self.runInternal("PRAGMA legacy_alter_table = OFF", @[], 0)
     # Opening a text file succeeds in SQLite; force a schema read so that
     # "not a database" is reported at open time rather than on the first tab.
     discard self.runInternal("PRAGMA schema_version", @[], 1)

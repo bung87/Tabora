@@ -55,4 +55,6 @@ symlinks; the target artwork was fetched and stored under a stable local name.
 The `icons/*/index.png`, `icons/*/trigger.png`, `icons/*/filter.png`, and
 `icons/*/clear_filter.png` files are rasterized from user-provided SVG artwork.
 PNG output preserves the intended colors, gradients, and filters consistently
-at normal and HiDPI sizes.
+at normal and HiDPI sizes. They are intentionally retained as the primary
+artwork for these concepts (audited during Milestone 5); no verified better
+upstream Oxygen equivalent was available for them.

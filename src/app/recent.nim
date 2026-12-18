@@ -8,10 +8,12 @@ import ./security_scoped_bookmarks
 
 const
   MaxRecent = 10
+  MaxSqlHistory = 20
   DefaultPageSize = 200
   ConfigDirName = "tabora"
   RecentFileName = "recent_files.json"
   LegacyRecentFileName = "recent.txt"
+  SqlHistoryFileName = "sql_history.json"
   PrefsFileName = "preferences.conf"
 
 type
@@ -34,6 +36,7 @@ type
   Settings* = object
     recentFiles*: RecentFilesState
     pageSize*: int
+    sqlHistory*: seq[string]
     error*: string
 
 proc configDir(): string =
@@ -41,6 +44,7 @@ proc configDir(): string =
 
 proc recentPath(): string = joinPath(configDir(), RecentFileName)
 proc legacyRecentPath(): string = joinPath(configDir(), LegacyRecentFileName)
+proc sqlHistoryPath(): string = joinPath(configDir(), SqlHistoryFileName)
 proc prefsPath(): string = joinPath(configDir(), PrefsFileName)
 
 proc ensureDir(): bool =
@@ -146,6 +150,60 @@ proc loadPageSize(error: var string): int =
       except ValueError:
         error = "Preference pageSize is not a number; using " & $DefaultPageSize
 
+proc loadSqlHistory(error: var string): seq[string] =
+  let path = sqlHistoryPath()
+  if not fileExists(path): return
+  var content: string
+  try:
+    content = readFile(path)
+  except IOError as e:
+    error = "Could not read SQL history: " & e.msg
+    return
+  var root: JsonNode
+  try:
+    root = parseJson(content)
+  except JsonParsingError as e:
+    error = "Could not read SQL history: " & e.msg
+    return
+  if root.kind != JArray:
+    error = "Could not read SQL history: expected a JSON list"
+    return
+  for item in root:
+    if item.kind == JString and item.getStr().strip().len > 0 and
+       result.len < MaxSqlHistory and item.getStr() notin result:
+      result.add item.getStr()
+
+proc saveSqlHistory(history: seq[string], error: var string): bool =
+  if not ensureDir():
+    error = "Could not create the configuration directory: " & configDir()
+    return false
+  var jsonArray = newJArray()
+  for sql in history: jsonArray.add newJString(sql)
+  try:
+    writeFile(sqlHistoryPath(), $jsonArray)
+    true
+  except IOError as e:
+    error = "Could not save SQL history: " & e.msg
+    false
+
+proc addSqlHistory*(settings: var Settings, sql: string) =
+  let statement = sql.strip()
+  if statement.len == 0: return
+  var updated: seq[string] = @[statement]
+  for existing in settings.sqlHistory:
+    if existing != statement and updated.len < MaxSqlHistory:
+      updated.add existing
+  settings.sqlHistory = updated
+  var saveError = ""
+  if not saveSqlHistory(settings.sqlHistory, saveError):
+    settings.error = saveError
+
+proc clearSqlHistory*(settings: var Settings) =
+  settings.sqlHistory = @[]
+  var saveError = ""
+  if not saveSqlHistory(settings.sqlHistory, saveError):
+    settings.error = saveError
+
 proc bookmarkToJson(bookmark: FileBookmark): JsonNode =
   result = newJObject()
   result["path"] = newJString(bookmark.path)
@@ -241,6 +299,7 @@ proc recentIndex*(settings: Settings, path: string): int =
 proc loadSettings*(): Settings =
   result.pageSize = loadPageSize(result.error)
   result.recentFiles = loadRecent(result.error)
+  result.sqlHistory = loadSqlHistory(result.error)
 
 proc rememberDatabase*(settings: var Settings, path: string) =
   var saveError = ""

@@ -1,7 +1,8 @@
 # Tabora — Implementation Plan
 
-Status: **Phase 1 verified; SQLite MVP implemented.** libSQL, DuckDB and Turso are planned but
-**not implemented or claimed** yet. See `ROADMAP.md` for the database expansion order.
+Status: **Phase 1 verified; SQLite MVP and Milestone 5 polish implemented.**
+libSQL, DuckDB and Turso are planned but **not implemented or claimed** yet.
+See `ROADMAP.md` for the database expansion order.
 
 Tabora is a native desktop database browser/editor built with **NimUI** (Nim port of HaxeUI).
 Rendering is SDL3 + Pixie (CPU raster). It is not a web app and has no browser UI.
@@ -81,13 +82,21 @@ These are framework limitations, not hidden by Tabora:
     and the Edit Cell dialog.
 13. **No dynamic DPI migration.** The scale is chosen at startup; moving the window between
     displays with different pixel densities requires a restart.
+14. **No column resizing or column reordering** in `header`/`tableview`. Columns use computed
+    starting widths; changing this requires upstream support or replacing the grid component.
+15. **No accessibility API** (roles, labels, screen-reader/VoiceOver bridge). Labels and tooltips
+    are visible and keyboard shortcuts cover the main actions, but a native accessibility pass is
+    blocked on NimUI support.
 
 ### 1.4 Dependencies and licenses
 
-- NimUI: MIT; port of HaxeUI (MIT).
+- NimUI: MIT; port of HaxeUI (MIT). Local documented patches in `patches/` cover HiDPI/text
+  layout, menu hover, tooltip/focus disposal, message-box close callbacks and related fixes.
 - Pixie stack: MIT (fetched by NimUI's setup script).
-- SDL3: zlib (system library, not bundled).
-- Oxygen Icons: LGPL-3.0+; attribution and license are in `resources/icons/`.
+- SDL3: zlib. Linked dynamically as a system dependency in development builds; the macOS
+  `.app` bundle script copies `libSDL3.dylib` and its license into the bundle.
+- Oxygen Icons: LGPL-3.0+; attribution and license are in `resources/icons/`. Index, trigger and
+  filter icons are documented user-provided SVG-derived artwork.
 - Bundled UI font: SIL Open Font License 1.1; license text is in `resources/fonts/`.
 - SQLite: public domain.
 
@@ -130,35 +139,43 @@ src/
   app/
     application.nim             composition root + SQLite actions
     state.nim                   UI-independent application state
-    recent.nim                  recent database list (JSON bookmarks, per-user config)
+    recent.nim                  recent databases, preferences, SQL history (JSON)
+    sql_text.nim                SQL splitting and statement-at-caret helpers
     security_scoped_bookmarks.nim  macOS security-scoped file bookmarks
   database/
     types.nim                   DbValue, schema, query result, DbError
     driver.nim                  small driver contract (4 future targets)
     identifiers.nim, records.nim  shared SQL construction helpers
+    csv.nim                     CSV encode/parse helpers
+    dump.nim                    SQL literal/dump helpers
     sqlite/
       raw.nim                   explicit SQLite C API bindings
       driver.nim                SQLite driver: open/query/schema/transactions
   ui/
-    main_window.nim             shell construction + view updates
+    main_window.nim             shell construction + view updates + context menus
     theme.nim                   Tabora CSS overrides
     grid.nim                    QueryResult → TableView data mapping
     dialogs.nim                 edit/create/error dialogs
     scale.nim                   HiDPI layout/icon scaling
 resources/                      icons, font, licenses
-patches/
-  nimui-hidpi.patch             documented local NimUI compatibility patch
+patches/                        documented local NimUI compatibility/bugfix patches
 tests/
   db_test.nim                   real SQLite integration tests
+  recent_test.nim               recent databases + SQL history persistence
+  sql_text_test.nim             statement splitting + cursor statement selection
+  import_export_test.nim        CSV/SQL dump import/export (FKs, chunking)
+  schema_ui_test.nim            view/index/trigger/table edit/drop/revert
   app_integration_test.nim      real database through the application controller
   long_text_ui_test.nim         300 rows of ~15 KB text: row height + scroll regression
   hybrid_browse_test.nim        pager + scroll-append behavior on a 240-row table
+  large_table_test.nim          100k rows: latency, RSS and bounded UI loading
+  polish_ui_test.nim            context menus, gutter, history, shortcuts
   render_test.nim               headless UI render smoke test (1x)
   render_hidpi_test.nim         headless UI render smoke test (2x)
 examples/
   sample.sql                    demo schema/data (scripts/make_sample_db.sh)
 scripts/
-  setup.sh, build.sh, run.sh, make_sample_db.sh, run_all.sh
+  setup.sh, build.sh, run.sh, make_sample_db.sh, run_all.sh, package_macos.sh
 ```
 
 Rules enforced by the implementation:
@@ -214,12 +231,19 @@ Implemented operations:
 - Compact (`VACUUM`) and integrity check (`PRAGMA integrity_check`).
 - Recent databases (persisted in the platform config directory).
 - Preferences: rows per page (persisted).
+- SQL editor line-number gutter; execute selection or statement at cursor; persisted SQL history.
+- Sidebar and grid context menus; keyboard shortcuts matching menu labels.
+- Schema editing: rename table, edit view/index/trigger SQL via drop+recreate in a savepoint,
+  create unique/regular index, create trigger, drop with confirmation.
+- CSV import/export and full SQL dump export; imports participate in the normal transaction.
 
 Explicit non-goals for the SQLite MVP:
 
 - Visual table designer beyond name + column-definition SQL.
-- Trigger/editor dialogs.
-- Import/export, attachments, encryption.
+- Native OS menu, grid column resizing/reordering and screen-reader accessibility (blocked by
+  NimUI 0.1 APIs; documented rather than faked).
+- SQL syntax highlighting.
+- Attachments, encryption and remote database access.
 - WITHOUT ROWID editing is detected and disabled unless a single-column primary key exists.
 - No binary-cell editor: BLOBs are displayed as `<BLOB n bytes>` and are read-only in the grid.
 
@@ -245,11 +269,16 @@ Automated:
 
 - `tests/db_test.nim`: create a real database file, create schema, insert/update/delete, query,
   page/filter, verify schema metadata, verify transaction commit/rollback, verify errors are raised.
+- `tests/import_export_test.nim`, `tests/schema_ui_test.nim`, `tests/large_table_test.nim` and
+  `tests/polish_ui_test.nim`: import/export round trips, schema editing and revert, 100k-row
+  bounded loading, context menus, SQL gutter/history and keyboard shortcuts.
 - `tests/render_test.nim`: build the main window with mock data and render it headlessly at
   1200×800 and 900×600; assert that the shell/tabs/sidebar/status bar exist.
 - `tests/render_hidpi_test.nim`: headless UI render at 2× (2400×1600 and 1800×1200), writing
   PNGs to `/tmp` for visual inspection without a window.
 - `TABORA_SCREENSHOT=/path/to/out.png build/tabora`: capture the native framebuffer at startup.
+- `scripts/package_macos.sh`: assemble `dist/Tabora.app`, validate `Info.plist`, ad-hoc sign and
+  verify the bundle; smoke-tested by running the bundled executable and writing a screenshot.
 
 Manual on macOS:
 

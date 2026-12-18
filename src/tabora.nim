@@ -17,7 +17,13 @@ const ProjectRoot = currentSourcePath().parentDir().parentDir()
 
 proc addResourceRoots() =
   var found = false
-  let exeResources = getAppDir() / "resources"
+  let exeDir = getAppDir()
+  # macOS app bundle: Contents/MacOS/tabora -> Contents/Resources.
+  let bundleResources = exeDir.parentDir / "Resources"
+  if dirExists(bundleResources / "icons"):
+    addAssetRoot(bundleResources)
+    found = true
+  let exeResources = exeDir / "resources"
   if dirExists(exeResources):
     addAssetRoot(exeResources)
     found = true
@@ -27,8 +33,8 @@ proc addResourceRoots() =
     found = true
   if not found:
     raise newException(IOError,
-      "Tabora resources were not found. Expected ./resources next to the executable or at " &
-      devResources & ".")
+      "Tabora resources were not found. Expected ./resources next to the executable, " &
+      "Contents/Resources in a macOS app bundle, or at " & devResources & ".")
 
 let app = newAppImpl()
 app.options.title = "Tabora"

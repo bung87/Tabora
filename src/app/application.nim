@@ -5,14 +5,18 @@
 import std/[os, strutils, unicode]
 import ui/core/screen
 import ui/backend/file_dialog_hooks
+import ui/backend/text_input_hooks
 import ../ui/main_window
 import ../ui/grid
 import ../ui/dialogs
 import ../ui/scale
 import ../database/[driver, types, records, identifiers]
 import ../database/sqlite/driver
+import ../database/csv
+import ../database/dump
 import ./state
 import ./recent
+import ./sql_text
 
 const
   AppVersion = "0.1.0"
@@ -35,6 +39,7 @@ proc applySchemaUi(app: TaboraApp)
 proc showNoTable(app: TaboraApp)
 proc resetUi(app: TaboraApp)
 proc reloadBrowseWindow*(app: TaboraApp, selectRow = -1)
+proc leadingKeyword(sql: string): string
 
 proc formatMs(ms: float): string =
   let rounded = float(int(ms * 10.0 + 0.5)) / 10.0
@@ -357,7 +362,18 @@ proc performWrite(app: TaboraApp, action: proc(), onSuccess: proc()) =
   let startedHere = not driver.inTransaction()
   try:
     if startedHere: driver.beginTransaction()
-    action()
+    discard driver.execute("SAVEPOINT tabora_write")
+    try:
+      action()
+      discard driver.execute("RELEASE tabora_write")
+    except DbError as e:
+      var message = e.msg
+      try:
+        discard driver.execute("ROLLBACK TO tabora_write")
+        discard driver.execute("RELEASE tabora_write")
+      except DbError as rollbackError:
+        message.add "\nSavepoint rollback also failed: " & rollbackError.msg
+      raise newDbError(message, e.code, e.sql)
   except DbError as e:
     var message = e.msg
     if startedHere and driver.inTransaction():
@@ -753,10 +769,20 @@ proc executeSql*(app: TaboraApp) =
   if not app.state.isOpen():
     app.window.setSqlStatus("Open a database before executing SQL", true)
     return
-  let statement = app.window.sqlText().strip()
+  var statement = app.window.sqlSelectedText().strip()
+  if statement.len == 0:
+    statement = statementAtCursor(app.window.sqlText(), app.window.sqlCaretIndex()).strip()
   if statement.len == 0:
     app.window.setSqlStatus("SQL statement is empty", true)
     return
+
+  app.state.settings.error = ""
+  app.state.settings.addSqlHistory(statement)
+  app.window.setSqlHistory(app.state.settings.sqlHistory)
+  if app.state.settings.error.len > 0:
+    let historyError = app.state.settings.error
+    app.state.settings.error = ""
+    app.window.showInfo(historyError, "SQL History")
 
   let keyword = leadingKeyword(statement)
   let manualControl = keyword in ["BEGIN", "COMMIT", "END", "ROLLBACK", "SAVEPOINT", "RELEASE"]
@@ -857,19 +883,25 @@ proc createTable(app: TaboraApp) =
 proc createIndex(app: TaboraApp) =
   if not app.state.isOpen(): return
   discard showFormDialog("Create Index",
-    "Create a non-unique index on existing columns.",
+    "Create an index on existing columns. Set Unique to yes for a UNIQUE index.",
     @[
       FormField(label: "Index name", placeholder: "idx_table_column"),
       FormField(label: "Table", placeholder: "table_name"),
-      FormField(label: "Columns", placeholder: "column_a, column_b")
+      FormField(label: "Columns", placeholder: "column_a, column_b"),
+      FormField(label: "Unique", value: "no", hint: "yes or no")
     ],
     proc(values: seq[string]) =
       let name = if values.len > 0: values[0].strip() else: ""
       let tableName = if values.len > 1: values[1].strip() else: ""
       let columnList = if values.len > 2: values[2].strip() else: ""
+      let uniqueText = if values.len > 3: values[3].strip().toLowerAscii() else: "no"
       if name.len == 0 or tableName.len == 0 or columnList.len == 0:
         app.window.showError("Index name, table and at least one column are required.", "Create Index")
         return
+      if uniqueText notin ["yes", "no", "true", "false", "1", "0"]:
+        app.window.showError("Unique must be yes or no.", "Create Index")
+        return
+      let unique = uniqueText in ["yes", "true", "1"]
       let table = app.state.schema.schemaTable(tableName)
       if table.name.len == 0:
         app.window.showError("Unknown table: " & tableName, "Create Index")
@@ -891,10 +923,406 @@ proc createIndex(app: TaboraApp) =
       if cols.len == 0:
         app.window.showError("At least one column is required.", "Create Index")
         return
-      let sql = "CREATE INDEX " & quoteIdent(name) & " ON " & quoteIdent(tableName) &
-                " (" & cols.join(", ") & ")"
-      app.performWrite(proc() = discard app.state.driver.execute(sql),
-        proc() = app.refreshSchema()))
+      let uniqueSql = if unique: "UNIQUE " else: ""
+      let sql = "CREATE " & uniqueSql & "INDEX " & quoteIdent(name) & " ON " &
+                quoteIdent(tableName) & " (" & cols.join(", ") & ")"
+      let indexAction = proc() = discard app.state.driver.execute(sql)
+      let afterIndex = proc() = app.refreshSchema()
+      app.performWrite(indexAction, afterIndex))
+
+proc schemaObjectSql(app: TaboraApp, kind, name: string): string =
+  if not app.state.isOpen(): return ""
+  case kind
+  of "table", "view":
+    result = app.state.schema.schemaTable(name).sql
+  of "index":
+    for idx in app.state.schema.indexes:
+      if idx.name == name: return idx.sql
+  of "trigger":
+    for trg in app.state.schema.triggers:
+      if trg.name == name: return trg.sql
+  else: discard
+
+proc kindLabel(kind: string): string =
+  case kind
+  of "table": result = "Table"
+  of "view": result = "View"
+  of "index": result = "Index"
+  of "trigger": result = "Trigger"
+  else: result = kind
+
+proc copySchemaSql*(app: TaboraApp, kind, name: string) =
+  let sql = app.schemaObjectSql(kind, name)
+  if sql.len == 0:
+    app.window.showError("No CREATE SQL is available for this " & kind & ".", "Copy CREATE SQL")
+    return
+  setClipboard(sql)
+
+proc editSchemaObject*(app: TaboraApp, kind, name: string) =
+  if not app.state.isOpen(): return
+  if kind == "table":
+    discard showFormDialog("Rename Table",
+      "Rename the table and update references through SQLite ALTER TABLE. Save Changes commits it.",
+      @[FormField(label: "New table name", value: name)],
+      proc(values: seq[string]) =
+        let newName = if values.len > 0: values[0].strip() else: ""
+        if newName.len == 0:
+          app.window.showError("Table name is required.", "Rename Table")
+          return
+        if newName == name: return
+        if app.state.schema.schemaTable(newName).name.len > 0:
+          app.window.showError("An object named '" & newName & "' already exists.", "Rename Table")
+          return
+        let wasCurrent = app.state.currentTable == name
+        let renameAction = proc() =
+          discard app.state.driver.execute(
+            "ALTER TABLE " & quoteIdent(name) & " RENAME TO " & quoteIdent(newName))
+        let afterRename = proc() =
+          if wasCurrent: app.state.currentTable = newName
+          app.refreshSchema()
+          if wasCurrent: app.selectTable(newName, false)
+        app.performWrite(renameAction, afterRename))
+    return
+
+  let sql = app.schemaObjectSql(kind, name)
+  if sql.len == 0:
+    app.window.showError("No CREATE SQL is available for this " & kind & ".", "Edit " & kindLabel(kind))
+    return
+
+  var dropSql = ""
+  case kind
+  of "view": dropSql = "DROP VIEW " & quoteIdent(name)
+  of "index": dropSql = "DROP INDEX " & quoteIdent(name)
+  of "trigger": dropSql = "DROP TRIGGER " & quoteIdent(name)
+  else:
+    app.window.showError("Editing this schema object is not supported.", "Edit Schema")
+    return
+
+  discard showFormDialog("Edit " & kindLabel(kind) & " — " & name,
+    "Saving drops and recreates the " & kind & " inside one savepoint. The change stays uncommitted until Save Changes.",
+    @[FormField(label: "CREATE SQL", value: sql, multiline: true)],
+    proc(values: seq[string]) =
+      let newSql = if values.len > 0: values[0].strip() else: ""
+      if newSql.len == 0:
+        app.window.showError("CREATE SQL is required.", "Edit " & kindLabel(kind))
+        return
+      let editAction = proc() =
+        discard app.state.driver.execute(dropSql)
+        discard app.state.driver.execute(newSql)
+      let afterEdit = proc() = app.refreshSchema()
+      app.performWrite(editAction, afterEdit))
+
+proc dropSchemaObject*(app: TaboraApp, kind, name: string) =
+  if not app.state.isOpen(): return
+  if kind notin ["table", "view", "index", "trigger"]: return
+  let question = "Drop " & kind & " '" & name & "'? Existing rows and dependent objects may be removed. This change stays uncommitted until Save Changes."
+  app.window.confirm(question, "Drop " & kindLabel(kind), proc() =
+    let sql = "DROP " & kind.toUpperAscii() & " " & quoteIdent(name)
+    let dropAction = proc() = discard app.state.driver.execute(sql)
+    let afterDrop = proc() = app.refreshSchema()
+    app.performWrite(dropAction, afterDrop))
+
+proc createTrigger(app: TaboraApp) =
+  if not app.state.isOpen(): return
+  discard showFormDialog("Create Trigger",
+    "Compose CREATE TRIGGER from the timing, event, table and body below. Body contains the SQL statements between BEGIN and END.",
+    @[
+      FormField(label: "Trigger name", placeholder: "trg_table_event"),
+      FormField(label: "Table or view", placeholder: "table_name"),
+      FormField(label: "Timing", value: "AFTER", hint: "BEFORE, AFTER or INSTEAD OF"),
+      FormField(label: "Event", value: "INSERT", hint: "INSERT, UPDATE or DELETE"),
+      FormField(label: "Body (statements)", multiline: true,
+                hint: "Example: UPDATE counters SET n = n + 1 WHERE id = NEW.id;")
+    ],
+    proc(values: seq[string]) =
+      let name = if values.len > 0: values[0].strip() else: ""
+      let tableName = if values.len > 1: values[1].strip() else: ""
+      let timing = if values.len > 2: values[2].strip().toUpperAscii() else: ""
+      let event = if values.len > 3: values[3].strip().toUpperAscii() else: ""
+      let body = if values.len > 4: values[4].strip() else: ""
+      if name.len == 0 or tableName.len == 0 or body.len == 0:
+        app.window.showError("Trigger name, table and body are required.", "Create Trigger")
+        return
+      if timing notin ["BEFORE", "AFTER", "INSTEAD OF"]:
+        app.window.showError("Timing must be BEFORE, AFTER or INSTEAD OF.", "Create Trigger")
+        return
+      if event notin ["INSERT", "UPDATE", "DELETE"]:
+        app.window.showError("Event must be INSERT, UPDATE or DELETE.", "Create Trigger")
+        return
+      if app.state.schema.schemaTable(tableName).name.len == 0:
+        app.window.showError("Unknown table or view: " & tableName, "Create Trigger")
+        return
+      var cleanBody = body.strip()
+      if not cleanBody.endsWith(";"): cleanBody.add ";"
+      let sql = "CREATE TRIGGER " & quoteIdent(name) & " " & timing & " " & event &
+                " ON " & quoteIdent(tableName) & " BEGIN\n" & cleanBody & "\nEND"
+      let triggerAction = proc() = discard app.state.driver.execute(sql)
+      let afterTrigger = proc() = app.refreshSchema()
+      app.performWrite(triggerAction, afterTrigger))
+
+proc fetchAllRows(db: DatabaseDriver, table: TableInfo,
+                  onRow: proc(row: seq[DbValue])) =
+  const ChunkSize = 1000
+  var page = 0
+  while true:
+    let part = fetchPage(db, table, page, ChunkSize, "", countTotal = false)
+    if part.rows.len == 0: break
+    for row in part.rows: onRow(row)
+    if part.rows.len < ChunkSize: break
+    inc page
+
+proc csvCellValue(value: DbValue): string =
+  case value.kind
+  of dbNull: result = ""
+  of dbInteger: result = $value.intVal
+  of dbFloat: result = $value.floatVal
+  of dbText: result = value.textVal
+  of dbBlob:
+    const Hex = "0123456789ABCDEF"
+    result = "X'"
+    for b in value.blobVal:
+      result.add Hex[int(b shr 4)]
+      result.add Hex[int(b and 0x0F)]
+    result.add "'"
+
+proc exportCsv*(app: TaboraApp, path: string): bool =
+  ## Export the current table or view to CSV, including a header row.
+  if not app.state.isOpen() or app.state.currentTable.len == 0:
+    app.window.showError("Select a table or view first.", "Export CSV")
+    return false
+  let table = app.state.tableInfo()
+  if table.name.len == 0:
+    app.window.showError("Select a table or view first.", "Export CSV")
+    return false
+  var file: File
+  if not open(file, path, fmWrite):
+    app.window.showError("Could not open file for writing: " & path, "Export CSV")
+    return false
+  try:
+    var columns: seq[string]
+    for col in table.columns: columns.add col.name
+    file.write(formatCsvRow(columns) & "\n")
+    app.state.driver.fetchAllRows(table, proc(row: seq[DbValue]) =
+      var cells: seq[string]
+      for value in row: cells.add csvCellValue(value)
+      file.write(formatCsvRow(cells) & "\n"))
+    true
+  except IOError as e:
+    app.window.showError("Could not write CSV: " & e.msg, "Export CSV")
+    false
+  except DbError as e:
+    app.window.showError(e.msg, "Export CSV")
+    false
+  finally:
+    file.close()
+
+proc exportSqlDump*(app: TaboraApp, path: string): bool =
+  ## Export schema and table data as a SQL script.
+  if not app.state.isOpen():
+    app.window.showError("Open a database first.", "Export SQL")
+    return false
+  var file: File
+  if not open(file, path, fmWrite):
+    app.window.showError("Could not open file for writing: " & path, "Export SQL")
+    return false
+  try:
+    file.write("-- Tabora SQL dump\n")
+    file.write("PRAGMA foreign_keys=OFF;\n")
+    file.write("BEGIN TRANSACTION;\n")
+    # Create every table before inserting any data so foreign-key references
+    # resolve regardless of table name order; the importer defers FK checks.
+    for table in app.state.schema.tables:
+      let createSql = terminatedSql(table.sql)
+      if createSql.len > 0: file.write(createSql & "\n")
+    for table in app.state.schema.tables:
+      if table.columns.len == 0: continue
+      var names: seq[string]
+      for col in table.columns: names.add quoteIdent(col.name)
+      let prefix = "INSERT INTO " & quoteIdent(table.name) & " (" &
+                   names.join(", ") & ") VALUES ("
+      app.state.driver.fetchAllRows(table, proc(row: seq[DbValue]) =
+        var values: seq[string]
+        for value in row: values.add sqlLiteral(value)
+        file.write(prefix & values.join(", ") & ");\n"))
+    for view in app.state.schema.views:
+      let sql = terminatedSql(view.sql)
+      if sql.len > 0: file.write(sql & "\n")
+    for idx in app.state.schema.indexes:
+      let sql = terminatedSql(idx.sql)
+      if sql.len > 0: file.write(sql & "\n")
+    for trg in app.state.schema.triggers:
+      let sql = terminatedSql(trg.sql)
+      if sql.len > 0: file.write(sql & "\n")
+    file.write("COMMIT;\n")
+    true
+  except IOError as e:
+    app.window.showError("Could not write SQL dump: " & e.msg, "Export SQL")
+    false
+  except DbError as e:
+    app.window.showError(e.msg, "Export SQL")
+    false
+  finally:
+    file.close()
+
+proc importCsvText*(app: TaboraApp, csvText, tableName: string): bool =
+  ## Create a new table from CSV text. The first row is the header; every
+  ## column is created with TEXT affinity and rows are inserted with bound
+  ## parameters. Empty fields become empty strings.
+  if not app.state.isOpen():
+    app.window.showError("Open a database first.", "Import CSV")
+    return false
+  let name = tableName.strip()
+  if name.len == 0:
+    app.window.showError("Table name is required.", "Import CSV")
+    return false
+  for existing in app.state.tableNames():
+    if existing.toLowerAscii() == name.toLowerAscii():
+      app.window.showError("A table or view named '" & name & "' already exists.", "Import CSV")
+      return false
+
+  var text = csvText
+  if text.len > 0 and text[0] == '\xEF':
+    if text.len >= 3 and text[1] == '\xBB' and text[2] == '\xBF':
+      text = text[3 .. ^1]
+  var rows: seq[seq[string]]
+  try:
+    rows = parseCsv(text)
+  except ValueError as e:
+    app.window.showError("Invalid CSV: " & e.msg, "Import CSV")
+    return false
+  if rows.len == 0:
+    app.window.showError("CSV file is empty.", "Import CSV")
+    return false
+
+  var columns: seq[string]
+  for raw in rows[0]:
+    let col = raw.strip()
+    if col.len == 0:
+      app.window.showError("CSV header contains an empty column name.", "Import CSV")
+      return false
+    for existing in columns:
+      if existing.toLowerAscii() == col.toLowerAscii():
+        app.window.showError("CSV header contains duplicate column '" & col & "'.", "Import CSV")
+        return false
+    columns.add col
+  if columns.len == 0:
+    app.window.showError("CSV header contains no columns.", "Import CSV")
+    return false
+
+  var defs: seq[string]
+  var colNames: seq[string]
+  var marks: seq[string]
+  for col in columns:
+    defs.add quoteIdent(col) & " TEXT"
+    colNames.add quoteIdent(col)
+    marks.add "?"
+  let createSql = "CREATE TABLE " & quoteIdent(name) & " (" & defs.join(", ") & ")"
+  let insertSql = "INSERT INTO " & quoteIdent(name) & " (" & colNames.join(", ") &
+                  ") VALUES (" & marks.join(", ") & ")"
+
+  var inserted = false
+  let importAction = proc() =
+    discard app.state.driver.execute(createSql)
+    for i in 1 ..< rows.len:
+      var values: seq[DbValue]
+      for c in 0 ..< columns.len:
+        let cell = if c < rows[i].len: rows[i][c] else: ""
+        values.add dbText(cell)
+      discard app.state.driver.execute(insertSql, values)
+  let afterImport = proc() =
+    inserted = true
+    app.refreshSchema()
+    app.selectTable(name, true)
+  app.performWrite(importAction, afterImport)
+  inserted
+
+proc importSqlText*(app: TaboraApp, sql: string): bool =
+  ## Execute a SQL script (for example a Tabora SQL dump) inside the regular
+  ## uncommitted transaction. Transaction-control statements from the script
+  ## are skipped; Tabora keeps Save Changes/Revert Changes in control.
+  if not app.state.isOpen():
+    app.window.showError("Open a database first.", "Import SQL")
+    return false
+  let statements = splitSqlStatements(sql)
+  if statements.len == 0:
+    app.window.showError("SQL file contains no statements.", "Import SQL")
+    return false
+  var imported = false
+  let importAction = proc() =
+    discard app.state.driver.execute("PRAGMA defer_foreign_keys = ON")
+    for stmt in statements:
+      let kw = leadingKeyword(stmt)
+      if kw in ["BEGIN", "COMMIT", "END", "ROLLBACK", "SAVEPOINT", "RELEASE"]:
+        continue
+      discard app.state.driver.execute(stmt)
+  let afterImport = proc() =
+    imported = true
+    app.refreshSchema()
+  app.performWrite(importAction, afterImport)
+  imported
+
+proc appendExtension(path, ext: string): string =
+  if path.len == 0: return path
+  if splitFile(path).ext.len == 0: path & ext else: path
+
+proc chooseExportCsv(app: TaboraApp) =
+  if not app.state.isOpen() or app.state.currentTable.len == 0: return
+  let suggested = app.state.currentTable & ".csv"
+  requestFileDialog(fdSaveFile, "Export Table as CSV",
+    @[("CSV files", "csv"), ("All files", "*")], suggested, false,
+    proc(paths: seq[string], cancelled: bool) =
+      if cancelled or paths.len == 0: return
+      let path = appendExtension(paths[0], ".csv")
+      if app.exportCsv(path):
+        app.window.showInfo("Exported to " & path, "Export CSV"))
+
+proc chooseExportSql(app: TaboraApp) =
+  if not app.state.isOpen(): return
+  let base = if app.state.dbPath.len > 0: extractFilename(app.state.dbPath) else: "database"
+  requestFileDialog(fdSaveFile, "Export Database as SQL",
+    @[("SQL files", "sql"), ("All files", "*")], base & ".sql", false,
+    proc(paths: seq[string], cancelled: bool) =
+      if cancelled or paths.len == 0: return
+      let path = appendExtension(paths[0], ".sql")
+      if app.exportSqlDump(path):
+        app.window.showInfo("Exported to " & path, "Export SQL"))
+
+proc chooseImportCsv(app: TaboraApp) =
+  if not app.state.isOpen(): return
+  requestFileDialog(fdOpenFile, "Import CSV",
+    @[("CSV files", "csv"), ("All files", "*")], "", false,
+    proc(paths: seq[string], cancelled: bool) =
+      if cancelled or paths.len == 0: return
+      var text: string
+      try:
+        text = readFile(paths[0])
+      except IOError as e:
+        app.window.showError("Could not read CSV: " & e.msg, "Import CSV")
+        return
+      let base = extractFilename(paths[0]).changeFileExt("")
+      discard showFormDialog("Import CSV",
+        "Create a new table from this CSV file. The first row is treated as the column header; all columns use TEXT affinity and rows are inserted with bound parameters.",
+        @[FormField(label: "New table name", value: base,
+                    hint: "Imports " & paths[0])],
+        proc(values: seq[string]) =
+          let name = if values.len > 0: values[0].strip() else: ""
+          if app.importCsvText(text, name):
+            app.window.showInfo("Imported rows into '" & name & "'.", "Import CSV")))
+
+proc chooseImportSql(app: TaboraApp) =
+  if not app.state.isOpen(): return
+  requestFileDialog(fdOpenFile, "Import SQL",
+    @[("SQL files", "sql"), ("All files", "*")], "", false,
+    proc(paths: seq[string], cancelled: bool) =
+      if cancelled or paths.len == 0: return
+      var text: string
+      try:
+        text = readFile(paths[0])
+      except IOError as e:
+        app.window.showError("Could not read SQL file: " & e.msg, "Import SQL")
+        return
+      if app.importSqlText(text):
+        app.window.showInfo("SQL script imported into the open transaction. Use Save Changes to commit.", "Import SQL"))
 
 proc compactDatabase(app: TaboraApp) =
   if not app.state.isOpen(): return
@@ -991,12 +1419,27 @@ proc clearRecent(app: TaboraApp) =
     app.state.settings.error = ""
     app.window.showInfo(message, "Recent Databases")
 
+proc pickSqlHistory*(app: TaboraApp, index: int) =
+  if index < 0 or index >= app.state.settings.sqlHistory.len: return
+  app.window.switchToSql()
+  app.window.setSqlText(app.state.settings.sqlHistory[index])
+
+proc clearSqlHistory*(app: TaboraApp) =
+  app.state.settings.error = ""
+  app.state.settings.clearSqlHistory()
+  app.window.setSqlHistory(app.state.settings.sqlHistory)
+  if app.state.settings.error.len > 0:
+    let message = app.state.settings.error
+    app.state.settings.error = ""
+    app.window.showInfo(message, "SQL History")
+
 proc browseAdd(app: TaboraApp) = app.addRow()
 proc browseDelete(app: TaboraApp) = app.deleteSelectedRow()
 
 proc install*(app: TaboraApp) =
   discard screen.instance().addComponent(app.window.rootComponent())
   app.window.setRecentDatabases(app.state.settings.recentPaths)
+  app.window.setSqlHistory(app.state.settings.sqlHistory)
   app.resetUi()
   if app.state.settings.error.len > 0:
     let message = app.state.settings.error
@@ -1048,5 +1491,15 @@ proc newTaboraApp*(quitHook: proc(): void = nil): TaboraApp =
   actions.onCellDoubleClicked = proc(row, col: int) = self.editCellAt(row, col)
   actions.onBrowseTableChanged = proc() = self.browseTableChanged()
   actions.onTableSelected = proc(table: string) = self.selectTable(table, true)
+  actions.onSqlHistoryPick = proc(index: int) = self.pickSqlHistory(index)
+  actions.onSqlHistoryClear = proc() = self.clearSqlHistory()
+  actions.onEditSchema = proc(kind, name: string) = self.editSchemaObject(kind, name)
+  actions.onDropSchema = proc(kind, name: string) = self.dropSchemaObject(kind, name)
+  actions.onCopySchemaSql = proc(kind, name: string) = self.copySchemaSql(kind, name)
+  actions.onImportCsv = proc() = self.chooseImportCsv()
+  actions.onImportSql = proc() = self.chooseImportSql()
+  actions.onExportCsv = proc() = self.chooseExportCsv()
+  actions.onExportSql = proc() = self.chooseExportSql()
+  actions.onCreateTrigger = proc() = self.createTrigger()
 
   self.window = newMainWindow(actions)

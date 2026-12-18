@@ -376,6 +376,35 @@ const TaboraCss = """
     font-size: 13px;
 }
 
+.sql-gutter {
+    background-color: #f5f5f5;
+    border-right: 1px solid #d6d6d6;
+    padding: 8px 6px 0px 0px;
+    font-name: "fonts/SourceSans3-Regular.ttf";
+    font-size: 13px;
+    color: #8a8a8a;
+    text-align: right;
+}
+
+.app-popup-menu {
+    background-color: #ffffff;
+    border: 1px solid #a9a9a9;
+    padding: 3px;
+    spacing: 0px;
+}
+
+.app-popup-menu .menuitem {
+    background-color: #ffffff;
+    border: none;
+    border-radius: 0px;
+    padding: 4px 8px;
+    min-width: 180px;
+}
+
+.app-popup-menu .menuitem:hover, .app-popup-menu .menuitem:selected {
+    background-color: #dbe6f2;
+}
+
 .textfield, .dropdown {
     background-color: #ffffff;
     border: 1px solid #b9b9b9;

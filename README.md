@@ -11,13 +11,16 @@ database tree, tabbed workspace, dense data grid and a status bar.
 
 - **SQLite**: implemented and tested. Open/create, schema inspection, paged
   browsing, filtering, insert/update/delete, SQL execution, transactions,
-  save/revert, integrity check and vacuum.
+  save/revert, integrity check and vacuum. Also CSV/SQL dump import and export,
+  schema object editing (rename tables, edit/drop views, indexes and triggers),
+  SQL history with current-statement execution, line-number gutter, sidebar/grid
+  context menus and keyboard shortcut parity with the menus.
 - **libSQL, DuckDB, Turso**: planned, **not implemented and not claimed**.
   See `ROADMAP.md`. Each will be a separate driver and must pass the same
   real-database test gates before it is called supported.
-- Platforms: **macOS arm64 verified** in this workspace. Linux and Windows
-  builds are expected but not yet verified. No platform is claimed until it has
-  been built and exercised.
+- Platforms: **macOS arm64 verified** in this workspace, including a packaged
+  `Tabora.app` bundle. Linux and Windows builds are expected but not yet
+  verified. No platform is claimed until it has been built and exercised.
 
 Read `PLAN.md` for the verified NimUI capabilities/limitations and `ROADMAP.md`
 for the database expansion order.
@@ -31,6 +34,14 @@ scripts/setup.sh                 # pinned NimUI + Pixie stack + HiDPI patch
 brew install sdl3                # system dependency
 scripts/build.sh
 scripts/run.sh
+```
+
+To build a self-contained macOS application bundle (resources, app icon and
+`libSDL3.dylib` inside `Contents/`, ad-hoc signed):
+
+```sh
+scripts/package_macos.sh
+open dist/Tabora.app
 ```
 
 Open `examples/shop.db` (create it with `scripts/make_sample_db.sh` if needed)
@@ -67,8 +78,15 @@ scripts/run_all.sh
 
 - `tests/db_test.nim` — real SQLite file: schema, parameters, paging, CRUD,
   transactions, error paths, query caps and reopening.
-- `tests/recent_test.nim` — recent databases stored as JSON bookmarks, ordering,
-  stale-entry pruning, clearing, reload and legacy `recent.txt` migration.
+- `tests/recent_test.nim` — recent databases and SQL history stored as JSON,
+  ordering, deduplication, caps, stale-entry pruning and clearing.
+- `tests/sql_text_test.nim` — SQL splitting and statement-at-caret, including
+  comments, quoted semicolons and trigger bodies with `CASE ... END`.
+- `tests/import_export_test.nim` — CSV and SQL dump export/import round trip
+  through the real application and SQLite, including transaction semantics,
+  multi-chunk tables, foreign-key ordering and ignored transaction commands.
+- `tests/schema_ui_test.nim` — rename/edit/drop of tables, views, indexes and
+  triggers, savepoint rollback on error, revert and clipboard copy.
 - `tests/app_integration_test.nim` — opens the real sample database through the
   application controller, checks the sidebar/filter/grid wiring and executes SQL.
 - `tests/long_text_ui_test.nim` — 300 rows of ~15 KB text: grid previews stay
@@ -76,6 +94,10 @@ scripts/run_all.sh
 - `tests/hybrid_browse_test.nim` — 240-row `events` table with 50-row pages:
   scroll appends pages, Prev/Next navigate and fetch on demand, pager labels,
   row numbers and loaded-window state stay consistent.
+- `tests/large_table_test.nim` — 100,000-row table: page-load latency, RSS stays
+  bounded, and the UI page/window realizes only visible rows.
+- `tests/polish_ui_test.nim` — context menus and dismissal, SQL gutter scroll
+  sync, history popup, tab shortcuts and current-statement execution.
 - `tests/render_test.nim` — headless render at 1200×800.
 - `tests/render_hidpi_test.nim` — 2× render at 2400×1600 and 1800×1200.
 
@@ -95,17 +117,21 @@ DYLD_LIBRARY_PATH="$(brew --prefix sdl3)/lib" build/tabora
 src/tabora.nim              composition root, resource roots, UI scale, window loop
 src/app/application.nim     actions and UI↔database orchestration
 src/app/state.nim           application state (no NimUI imports)
-src/app/recent.nim          recent databases (JSON bookmarks) + preferences
+src/app/recent.nim          recent databases + preferences + SQL history (JSON)
+src/app/sql_text.nim        SQL statement splitting and statement-at-caret
 src/app/security_scoped_bookmarks.nim  macOS security-scoped file bookmarks
 src/database/               driver contract, shared values/schema, records
+src/database/csv.nim        CSV encoding/parsing helpers (pure)
+src/database/dump.nim       SQL literal and dump helpers (pure)
 src/database/sqlite/        explicit SQLite C API bindings + driver
-src/ui/main_window.nim      shell and view updates
+src/ui/main_window.nim      shell, context menus, SQL gutter and view updates
 src/ui/grid.nim             dense TableView construction
 src/ui/dialogs.nim          form/about/help dialogs
 src/ui/theme.nim            Tabora CSS overrides
 src/ui/scale.nim            HiDPI layout/icon scaling
-tests/                      real-database and headless rendering tests
-patches/nimui-hidpi.patch   local NimUI compatibility patch
+tests/                      real-database, scale and headless rendering tests
+patches/                    local NimUI compatibility/bugfix patches
+scripts/package_macos.sh    macOS .app bundle (resources, icon, SDL3)
 ```
 
 Rules kept by the code:
@@ -119,6 +145,24 @@ Rules kept by the code:
   window. Arbitrary SQL results are capped at 2,000 rows.
 - Grid cells show a 160-character, single-line preview; the full value stays in
   the database and in the Edit Cell dialog. Cells clip to their column width.
+
+## Shortcuts, context menus and editing
+
+- `Ctrl+O` / `Ctrl+N` open or create a database; `Ctrl+S` saves, `Ctrl+R`
+  reverts, `Ctrl+W` closes and `Ctrl+Q` exits. `F5` refreshes.
+- `Ctrl+1` / `Ctrl+2` / `Ctrl+3` switch between Database Structure, Browse Data
+  and Execute SQL.
+- In Execute SQL, `Ctrl+Enter` runs the selected text if there is a selection,
+  otherwise the single statement containing the cursor. The `History` button
+  opens the last 20 distinct statements (persisted in the config directory).
+- Right-click a sidebar table/view/index/trigger for Browse, Copy Name,
+  Copy CREATE SQL, Edit/Rename and Drop. Schema edits are applied inside a
+  savepoint and remain part of the current transaction until Save/Revert.
+- Right-click a browse grid cell for Edit Cell, Set NULL, Insert/Delete Row and
+  Copy Cell; destructive/unavailable actions are disabled on read-only views.
+- `File > Import CSV...`, `Import SQL...`, `Export Table as CSV...` and
+  `Export Database as SQL...` operate on the open database through the normal
+  transaction model.
 
 ## HiDPI on macOS/Retina
 
@@ -154,9 +198,13 @@ DPI requires restarting the application.
 
 ## Known NimUI limitations
 
-- In-window menu bar, not an OS-native menu bar.
+- In-window menu bar, not an OS-native menu bar. NimUI 0.1 exposes no native
+  menu hook, so this remains a documented framework limitation.
 - No SQL syntax highlighting.
 - No cell-editing widget in `tableview`; Tabora uses explicit edit dialogs.
+- No column resizing or column reordering APIs in `header`/`tableview`;
+  columns use computed starting widths.
+- No accessibility API (roles, labels, VoiceOver/screen-reader bridge).
 - No undo/redo or select-all APIs for text inputs; unsupported Edit menu items
   are disabled rather than faked.
 - Single native window; dialogs are in-window modals.

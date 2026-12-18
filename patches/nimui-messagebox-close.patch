@@ -1,0 +1,17 @@
+diff --git a/src/ui/backend/message_box_base.nim b/src/ui/backend/message_box_base.nim
+index c1eb24f..1a69736 100644
+--- a/src/ui/backend/message_box_base.nim
++++ b/src/ui/backend/message_box_base.nim
+@@ -23,6 +23,12 @@ type
+ 
+ proc initMessageBoxBase*(self: MessageBoxBase, message: string, titleText: string, msgType: MessageBoxType) =
+   self.initDialogBase()
++  let selfRef = self
++  # initDialogBase bypasses newDialog(), so wire the dialogClosed -> onClosedCallback
++  # bridge here; otherwise messageBox() callbacks would never run.
++  self.registerEvent(EventDialogClosed, proc(e: DialogEvent) =
++    if not selfRef.onClosedCallback.isNil:
++      selfRef.onClosedCallback(e.button))
+   self.title = titleText
+   self.boxTypeVal = msgType
+ 

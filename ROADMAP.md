@@ -149,20 +149,57 @@ using the supported client.
 
 ---
 
-## Milestone 5 — Polish and desktop integration [ ]
+## Milestone 5 — Polish and desktop integration [~]
 
-- [ ] Native application menu on macOS/Windows if NimUI gains a platform hook; otherwise keep the
+- [!] Native application menu on macOS/Windows if NimUI gains a platform hook; otherwise keep the
       in-window menu documented as a framework limitation.
-- [ ] Keyboard shortcut audit (open/new/save/revert/refresh/tab switching/SQL execute).
-- [ ] Context menus for sidebar nodes and grid rows.
-- [ ] Column resizing and reordering in the data grid (requires NimUI support or a local grid).
-- [ ] SQL editor improvements: line numbers, current-statement execution, history.
-- [ ] Import/export (CSV/SQL dump).
-- [ ] Trigger/editor dialogs, index editor, schema editing.
-- [ ] Memory/density checks on 100k+ row tables.
-- [ ] Accessibility pass for the native backend.
-- [ ] Windows and Linux packaging; macOS `.app` bundle with icons and font.
-- [ ] Replace remaining Oxygen fallbacks if better Oxygen artwork exists.
+      **Blocked:** NimUI 0.1 has no native OS menu hook. The in-window File/Edit/View/Tools/Help
+      menu remains and is documented in `README.md` and `PLAN.md`.
+- [x] Keyboard shortcut audit (open/new/save/revert/refresh/tab switching/SQL execute).
+      Ctrl+O/N/S/R/W/Q, F5, Ctrl+1/2/3 and SQL Ctrl+Enter match the menu/tooltip labels and are
+      covered by `tests/polish_ui_test.nim` (selection or statement at caret in SQL editor).
+- [x] Context menus for sidebar nodes and grid rows.
+      Sidebar: Browse, Copy Name, Copy CREATE SQL, Edit/Rename, Drop. Grid: Edit Cell, Set NULL,
+      Insert/Delete Row, Copy Cell (read-only actions disabled on views). Outside-click dismissal
+      and item actions are covered by `tests/polish_ui_test.nim`.
+- [!] Column resizing and reordering in the data grid (requires NimUI support or a local grid).
+      **Blocked:** NimUI's `header`/`tableview` exposes no column resize or reorder API.
+      Columns use computed starting widths; implementing this requires upstream support or a
+      local grid replacement.
+- [x] SQL editor improvements: line numbers, current-statement execution, history.
+      Line-number gutter tracks vertical scroll; selection runs verbatim, otherwise the statement
+      at the caret runs (trigger-aware). History persists as JSON (`sql_history.json`, newest
+      first, deduplicated, capped at 20) and has a History popup with Clear. Covered by
+      `tests/sql_text_test.nim`, `tests/recent_test.nim` and `tests/polish_ui_test.nim`.
+- [x] Import/export (CSV/SQL dump).
+      File menu actions for CSV import, SQL import, table CSV export and database SQL dump.
+      Exports include schema + data (tables, indexes, views, triggers); all tables are created
+      before data is inserted, foreign-key checks are deferred during import, and imports respect
+      the current transaction. Covered by `tests/import_export_test.nim`.
+- [x] Trigger/editor dialogs, index editor, schema editing.
+      Tools > Create Trigger..., unique/regular index creation, edit view/index/trigger SQL via
+      drop+recreate inside a write savepoint, rename table, drop with confirmation, and
+      Copy CREATE SQL. Covered by `tests/schema_ui_test.nim`.
+- [x] Memory/density checks on 100k+ row tables.
+      `tests/large_table_test.nim` builds a 100,000-row table and checks paged access and UI
+      loading with bounded RSS. Measured on macOS arm64 (release): insert ~95 ms; first/last page
+      ~1–2 ms; 20 paged fetches ~13 ms (RSS ~8 → ~16 MB); UI opens first page in ~22 ms and
+      realizes 26 visible rows (app RSS ~35 MB total). The grid holds only the loaded page/window.
+- [!] Accessibility pass for the native backend.
+      **Blocked:** NimUI 0.1 has no accessibility API (roles, accessible names, VoiceOver/screen
+      reader bridge). Visible labels, button tooltips and keyboard shortcuts were audited, but a
+      native accessibility pass cannot be completed until NimUI exposes accessibility support.
+- [~] Windows and Linux packaging; macOS `.app` bundle with icons and font.
+      macOS `.app` bundle is implemented by `scripts/package_macos.sh` and verified locally
+      (`dist/Tabora.app`: `Info.plist`, `Tabora.icns`, bundled font/icons, bundled
+      `libSDL3.dylib` + license, ad-hoc signed; bundled executable launched and wrote a smoke
+      screenshot). Windows and Linux packaging scripts/builds are not verified on this macOS
+      arm64 machine; no support is claimed for them yet.
+- [x] Replace remaining Oxygen fallbacks if better Oxygen artwork exists.
+      Audited `index`, `trigger`, `filter` and `clear_filter`: they are documented user-provided
+      SVG-derived artwork in `resources/icons/ATTRIBUTION.md`. No verified better upstream
+      Oxygen equivalent was found for these concepts, so they remain the primary artwork; no
+      undocumented fallback remains.
 
 ---
 

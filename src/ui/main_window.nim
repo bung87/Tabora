@@ -1,19 +1,21 @@
 ## Main window shell. This module builds and updates NimUI components only;
 ## it never talks to SQLite and never constructs SQL.
 
-import std/[options, wordwrap, os, strutils]
+import std/[options, wordwrap, os, strutils, unicode, math]
 import ui/core/component
 import ui/core/screen
+import ui/call_later
 import ui/runtime_component_builder
 import ui/containers/[tab_view, tree_view, tree_view_node, table_view, vbox, hbox, box, splitter, scroll_view]
 import ui/layouts/vertical_virtual_layout
-import ui/components/[button, label, image, text_field, text_area, drop_down]
+import ui/components/[button, label, image, text_field, text_area, drop_down, vertical_scroll]
 import ui/components/column
 import ui/data/data_source
 import ui/containers/menus/[menu_bar, menu, menu_item, menu_separator]
 import ui/containers/dialogs/dialogs
 import ui/containers/dialogs/dialog_button
 import ui/backend/message_box_base
+import ui/backend/text_input_hooks
 import ui/events/mouse_event
 import ui/events/ui_event
 import ui/events/keyboard_event
@@ -24,6 +26,14 @@ import ./grid
 import ./scale
 
 type
+  PopupItem* = object
+    id*: string
+    text*: string
+    icon*: string
+    shortcut*: string
+    disabled*: bool
+    separator*: bool
+    action*: proc()
   SidebarNode* = object
     kind*: string
     name*: string
@@ -76,6 +86,16 @@ type
     onTableSelected*: proc(table: string)
     onCellSelected*: proc(row, col: int)
     onCellDoubleClicked*: proc(row, col: int)
+    onSqlHistoryPick*: proc(index: int)
+    onSqlHistoryClear*: proc()
+    onEditSchema*: proc(kind, name: string)
+    onDropSchema*: proc(kind, name: string)
+    onCopySchemaSql*: proc(kind, name: string)
+    onImportCsv*: proc()
+    onImportSql*: proc()
+    onExportCsv*: proc()
+    onExportSql*: proc()
+    onCreateTrigger*: proc()
 
   MainWindow* = ref object
     root*: Component
@@ -109,6 +129,8 @@ type
     browseCellEdit: Button
     browseCellSetNull: Button
     sqlEditor: TextArea
+    sqlGutter: Label
+    sqlGutterScroll: VerticalScroll
     sqlResultHost: VBox
     sqlStatus: Label
     statusDb: Label
@@ -134,6 +156,8 @@ type
     browseEditable: bool
     updatingUi: bool
     sidebarVisible: bool
+    popupMenu: Menu
+    sqlHistory: seq[string]
 
 const MainLayout = """
 <vbox width="100%" height="100%" style="spacing:0;padding:0;" styleName="app-shell">
@@ -143,8 +167,13 @@ const MainLayout = """
       <menuitem id="miNew" text="New Database..." icon="icons/16/document-new.png" shortcutText="Ctrl+N"/>
       <menu id="recentMenu" text="Recent Databases" icon="icons/16/document-open-recent.png"/>
       <menuseparator/>
+      <menuitem id="miImportCsv" text="Import CSV..." icon="icons/16/document-open.png"/>
+      <menuitem id="miImportSql" text="Import SQL..." icon="icons/16/document-open.png"/>
+      <menuitem id="miExportCsv" text="Export Table as CSV..." icon="icons/16/document-save.png"/>
+      <menuitem id="miExportSql" text="Export Database as SQL..." icon="icons/16/document-save.png"/>
+      <menuseparator/>
       <menuitem id="miSave" text="Save Changes" icon="icons/16/document-save.png" shortcutText="Ctrl+S"/>
-      <menuitem id="miRevert" text="Revert Changes" icon="icons/16/document-revert.png"/>
+      <menuitem id="miRevert" text="Revert Changes" icon="icons/16/document-revert.png" shortcutText="Ctrl+R"/>
       <menuseparator/>
       <menuitem id="miCloseDb" text="Close Database" icon="icons/16/document-close.png" shortcutText="Ctrl+W"/>
       <menuseparator/>
@@ -160,9 +189,9 @@ const MainLayout = """
       <menuitem id="miSelectAll" text="Select All" icon="icons/16/edit-select-all.png" disabled="true"/>
     </menu>
     <menu id="viewMenu" text="View">
-      <menuitem id="miViewStructure" text="Database Structure" icon="icons/16/view-list-details.png"/>
-      <menuitem id="miViewBrowse" text="Browse Data" icon="icons/16/view-form-table.png"/>
-      <menuitem id="miViewSql" text="Execute SQL" icon="icons/16/utilities-terminal.png"/>
+      <menuitem id="miViewStructure" text="Database Structure" icon="icons/16/view-list-details.png" shortcutText="Ctrl+1"/>
+      <menuitem id="miViewBrowse" text="Browse Data" icon="icons/16/view-form-table.png" shortcutText="Ctrl+2"/>
+      <menuitem id="miViewSql" text="Execute SQL" icon="icons/16/utilities-terminal.png" shortcutText="Ctrl+3"/>
       <menuseparator/>
       <menuitem id="miRefresh" text="Refresh" icon="icons/16/view-refresh.png" shortcutText="F5"/>
       <menuitem id="miToggleSidebar" text="Toggle Sidebar" icon="icons/16/view-list-tree.png"/>
@@ -170,6 +199,7 @@ const MainLayout = """
     <menu id="toolsMenu" text="Tools">
       <menuitem id="miCompact" text="Compact Database" icon="icons/16/run-build-clean.png"/>
       <menuitem id="miIntegrity" text="Integrity Check" icon="icons/16/dialog-ok-apply.png"/>
+      <menuitem id="miCreateTrigger" text="Create Trigger..." icon="icons/16/trigger.png"/>
       <menuseparator/>
       <menuitem id="miPreferences" text="Preferences..." icon="icons/16/configure.png"/>
     </menu>
@@ -183,7 +213,7 @@ const MainLayout = """
     <button id="tbOpen" icon="icons/22/document-open.png" styleName="toolbutton" tooltip="Open Database (Ctrl+O)"/>
     <button id="tbNew" icon="icons/22/document-new.png" styleName="toolbutton" tooltip="New Database (Ctrl+N)"/>
     <button id="tbSave" icon="icons/22/document-save.png" styleName="toolbutton" tooltip="Save Changes (Ctrl+S)"/>
-    <button id="tbRevert" icon="icons/22/document-revert.png" styleName="toolbutton" tooltip="Revert Changes"/>
+    <button id="tbRevert" icon="icons/22/document-revert.png" styleName="toolbutton" tooltip="Revert Changes (Ctrl+R)"/>
     <verticalrule styleName="toolbar-separator" verticalAlign="center"/>
     <button id="tbRefresh" icon="icons/22/view-refresh.png" styleName="toolbutton" tooltip="Refresh (F5)"/>
     <verticalrule styleName="toolbar-separator" verticalAlign="center"/>
@@ -248,13 +278,15 @@ const MainLayout = """
           <hbox width="100%" styleName="sectionbar">
             <button id="sqlExecute" text="Execute" icon="icons/16/system-run.png" styleName="smallbutton" tooltip="Execute SQL (Ctrl+Enter)" verticalAlign="center"/>
             <button id="sqlClear" text="Clear" icon="icons/16/edit-clear.png" styleName="smallbutton" tooltip="Clear editor" verticalAlign="center"/>
+            <button id="sqlHistory" text="History" icon="icons/16/document-open-recent.png" styleName="smallbutton" tooltip="Recent SQL statements" verticalAlign="center"/>
             <spacer width="100%"/>
             <label id="sqlStatus" text="Ready" styleName="small-label" verticalAlign="center"/>
           </hbox>
           <splitter direction="vertical" width="100%" height="100%">
-            <vbox width="100%" height="220" style="spacing:0;padding:0;">
+            <hbox width="100%" height="220" style="spacing:0;padding:0;">
+              <label id="sqlGutter" width="42" height="100%" text="1" styleName="sql-gutter"/>
               <textarea id="sqlEditor" width="100%" height="100%" wrap="false" styleName="sql-editor"/>
-            </vbox>
+            </hbox>
             <vbox id="sqlResultHost" width="100%" height="100%" style="spacing:0;padding:0;"/>
           </splitter>
         </vbox>
@@ -294,6 +326,13 @@ proc hasOpenDialog(): bool =
     if not r.hidden and r.hasClass("DialogBase"): return true
   false
 
+proc makeRecentMenuItem(w: MainWindow, index: int, path: string): MenuItem =
+  result = newMenuItem(extractFilename(path), v(scaledIcon("icons/16/sqlite.png")))
+  result.id = "recent" & $index
+  result.behaviours.set("tooltip", v(path))
+  result.registerEvent(EventClick, proc(e: MouseEvent) =
+    if not w.actions.onOpenRecent.isNil: w.actions.onOpenRecent(path))
+
 proc buildRecentMenu(w: MainWindow) =
   w.recentMenu.removeAllComponents()
   if w.recentPaths.len == 0:
@@ -303,13 +342,7 @@ proc buildRecentMenu(w: MainWindow) =
     discard w.recentMenu.addComponent(empty)
     return
   for i, path in w.recentPaths:
-    let item = newMenuItem(extractFilename(path), v(scaledIcon("icons/16/sqlite.png")))
-    item.id = "recent" & $i
-    item.behaviours.set("tooltip", v(path))
-    let captured = path
-    item.registerEvent(EventClick, proc(e: MouseEvent) =
-      if not w.actions.onOpenRecent.isNil: w.actions.onOpenRecent(captured))
-    discard w.recentMenu.addComponent(item)
+    discard w.recentMenu.addComponent(makeRecentMenuItem(w, i, path))
   discard w.recentMenu.addComponent(newMenuSeparator())
   let clearItem = newMenuItem("Clear Recent Databases", v(scaledIcon("icons/16/edit-clear.png")))
   clearItem.id = "recentClear"
@@ -327,6 +360,191 @@ proc showSqlEmpty*(w: MainWindow, title = "No results yet",
                    body = "Run a statement with Ctrl+Enter. SELECT results appear here.")
 proc showEmpty*(w: MainWindow, host: Component, title, body: string)
 proc clearDropDown*(w: MainWindow, dd: DropDown)
+proc columnAt*(w: MainWindow, screenX, screenY: float): int
+
+proc refreshSqlGutter(w: MainWindow)
+
+proc updateSqlGutter(w: MainWindow)
+
+proc hidePopupMenu(w: MainWindow) =
+  if not w.popupMenu.isNil:
+    let menu = w.popupMenu
+    w.popupMenu = nil
+    let ev = menu.menuEvents
+    if not ev.isNil and ev.hasScreenMouseDown:
+      screen.instance().unregisterEvent(EventMouseDown, ev.screenDownCb)
+      screen.instance().unregisterEvent(EventRightMouseDown, ev.screenDownCb)
+      ev.hasScreenMouseDown = false
+    discard builderOf(menu).hide()
+
+proc makePopupClickHandler(w: MainWindow, act: proc(), isDisabled: bool): proc(e: MouseEvent) =
+  result = proc(e: MouseEvent) =
+    w.hidePopupMenu()
+    if not isDisabled and not act.isNil: act()
+
+proc showPopupMenu*(w: MainWindow, x, y: float, items: seq[PopupItem]): Menu =
+  w.hidePopupMenu()
+  let menu = newMenu()
+  menu.id = "taboraPopupMenu"
+  menu.addClass("app-popup-menu")
+  for item in items:
+    if item.separator:
+      discard menu.addComponent(newMenuSeparator())
+      continue
+    let icon = if item.icon.len > 0: v(scaledIcon(item.icon)) else: newVariant()
+    let mi = newMenuItem(item.text, icon, item.shortcut)
+    if item.id.len > 0: mi.id = item.id
+    mi.disabled = item.disabled
+    mi.registerEvent(EventClick, makePopupClickHandler(w, item.action, item.disabled))
+    discard menu.addComponent(mi)
+  menu.registerEvent(EventClose, proc(e: UIEvent) =
+    if w.popupMenu == menu: w.popupMenu = nil)
+  discard builderOf(menu).show()
+  menu.syncComponentValidation()
+  let sw = screen.instance().width
+  let sh = screen.instance().height
+  let maxLeft = max(0.0, sw - menu.componentWidth())
+  let maxTop = max(0.0, sh - menu.componentHeight())
+  menu.left = clamp(x, 0.0, maxLeft)
+  menu.top = clamp(y, 0.0, maxTop)
+  w.popupMenu = menu
+  menu
+
+proc sqlHistoryPreview(sql: string): string =
+  var text = sql.replace("\r\n", " ").replace("\r", " ").replace("\n", " ").replace("\t", " ")
+  text = text.strip()
+  if text.runeLen > 64:
+    text = text.runeSubStr(0, 64) & "..."
+  text
+
+proc sqlHistoryPopupItem(index: int, sql: string, pick: proc(index: int)): PopupItem =
+  result = PopupItem(id: "sqlHistory" & $index, text: sqlHistoryPreview(sql),
+    icon: "icons/16/utilities-terminal.png")
+  result.action = proc() =
+    if not pick.isNil: pick(index)
+
+proc showSqlHistoryMenu(w: MainWindow) =
+  var items: seq[PopupItem]
+  if w.sqlHistory.len == 0:
+    items.add PopupItem(id: "sqlHistoryEmpty", text: "No recent SQL", disabled: true)
+  else:
+    for i, sql in w.sqlHistory:
+      items.add sqlHistoryPopupItem(i, sql, w.actions.onSqlHistoryPick)
+    items.add PopupItem(separator: true)
+    items.add PopupItem(id: "sqlHistoryClear", text: "Clear History",
+      icon: "icons/16/edit-clear.png",
+      action: proc() =
+        if not w.actions.onSqlHistoryClear.isNil: w.actions.onSqlHistoryClear())
+  let btn = require[Component](w.root, "sqlHistory")
+  discard w.showPopupMenu(btn.screenLeft(), btn.screenTop() + btn.componentHeight(), items)
+
+proc sidebarNodeAt(w: MainWindow, x, y: float): TreeViewNode =
+  if w.dbTree.isNil or not w.dbTree.hitTest(x, y): return nil
+  for c in w.dbTree.findComponentsUnderPoint(x, y):
+    if c of ItemRenderer:
+      let parent = c.parentComponent
+      if not parent.isNil and parent.parentComponent of TreeViewNode:
+        return TreeViewNode(parent.parentComponent)
+  nil
+
+proc gridRowAt(w: MainWindow, x, y: float): int =
+  if w.browseGrid.isNil: return -1
+  let contents = findComponent[Component](w.browseGrid, "scrollview-contents", recursive = false)
+  if contents.isNil: return -1
+  for c in w.browseGrid.findComponentsUnderPoint(x, y):
+    var cur = c
+    while not cur.isNil and cur != Component(w.browseGrid):
+      if cur of ItemRenderer and cur.parentComponent == contents:
+        return ItemRenderer(cur).itemIndex
+      cur = cur.parentComponent
+  -1
+
+proc showSidebarContextMenu(w: MainWindow, node: TreeViewNode, x, y: float) =
+  let kind = node.data.getField("kind").toString()
+  let name = node.data.getField("name").toString()
+  var items: seq[PopupItem]
+  case kind
+  of "table", "view":
+    items.add PopupItem(id: "ctxBrowse", text: "Browse Data",
+      icon: "icons/16/view-form-table.png",
+      action: proc() =
+        if not w.actions.onTableSelected.isNil: w.actions.onTableSelected(name))
+    items.add PopupItem(id: "ctxCopyName", text: "Copy Name",
+      icon: "icons/16/edit-copy.png", action: proc() = setClipboard(name))
+    items.add PopupItem(separator: true)
+    items.add PopupItem(id: "ctxCopySql", text: "Copy CREATE SQL",
+      icon: "icons/16/edit-copy.png",
+      action: proc() =
+        if not w.actions.onCopySchemaSql.isNil: w.actions.onCopySchemaSql(kind, name))
+    if kind == "view":
+      items.add PopupItem(id: "ctxEditSql", text: "Edit View SQL...",
+        icon: "icons/16/edit-rename.png",
+        action: proc() =
+          if not w.actions.onEditSchema.isNil: w.actions.onEditSchema(kind, name))
+    else:
+      items.add PopupItem(id: "ctxRenameTable", text: "Rename Table...",
+        icon: "icons/16/edit-rename.png",
+        action: proc() =
+          if not w.actions.onEditSchema.isNil: w.actions.onEditSchema(kind, name))
+    items.add PopupItem(separator: true)
+    items.add PopupItem(id: "ctxDrop", text: (if kind == "view": "Drop View..." else: "Drop Table..."),
+      icon: "icons/16/edit-delete.png",
+      action: proc() =
+        if not w.actions.onDropSchema.isNil: w.actions.onDropSchema(kind, name))
+  of "index", "trigger":
+    items.add PopupItem(id: "ctxCopyName", text: "Copy Name",
+      icon: "icons/16/edit-copy.png", action: proc() = setClipboard(name))
+    items.add PopupItem(id: "ctxCopySql", text: "Copy CREATE SQL",
+      icon: "icons/16/edit-copy.png",
+      action: proc() =
+        if not w.actions.onCopySchemaSql.isNil: w.actions.onCopySchemaSql(kind, name))
+    items.add PopupItem(id: "ctxEditSql",
+      text: (if kind == "trigger": "Edit Trigger SQL..." else: "Edit Index SQL..."),
+      icon: "icons/16/edit-rename.png",
+      action: proc() =
+        if not w.actions.onEditSchema.isNil: w.actions.onEditSchema(kind, name))
+    items.add PopupItem(separator: true)
+    items.add PopupItem(id: "ctxDrop",
+      text: (if kind == "trigger": "Drop Trigger..." else: "Drop Index..."),
+      icon: "icons/16/edit-delete.png",
+      action: proc() =
+        if not w.actions.onDropSchema.isNil: w.actions.onDropSchema(kind, name))
+  else:
+    items.add PopupItem(id: "ctxRefresh", text: "Refresh Schema",
+      icon: "icons/16/view-refresh.png",
+      action: proc() =
+        if not w.actions.onRefresh.isNil: w.actions.onRefresh())
+  discard w.showPopupMenu(x, y, items)
+
+proc showGridContextMenu(w: MainWindow, row, col: int, x, y: float) =
+  if not w.actions.onCellSelected.isNil: w.actions.onCellSelected(row, col)
+  let cellValue = if w.cellOriginalIsNull: "NULL" else: w.cellOriginalValue
+  var items: seq[PopupItem]
+  items.add PopupItem(id: "ctxEditCell", text: "Edit Cell...",
+    icon: "icons/16/edit-rename.png",
+    disabled: not w.browseEditable or not w.cellEditable,
+    action: proc() =
+      if not w.actions.onBrowseCellEdit.isNil: w.actions.onBrowseCellEdit())
+  items.add PopupItem(id: "ctxSetNull", text: "Set NULL",
+    icon: "icons/16/edit-clear.png",
+    disabled: not w.browseEditable or not w.cellEditable,
+    action: proc() =
+      if not w.actions.onBrowseCellSetNull.isNil: w.actions.onBrowseCellSetNull())
+  items.add PopupItem(separator: true)
+  items.add PopupItem(id: "ctxInsertRow", text: "Insert Row...",
+    icon: "icons/16/insert-table-row.png",
+    disabled: not w.browseEditable,
+    action: proc() =
+      if not w.actions.onBrowseAdd.isNil: w.actions.onBrowseAdd())
+  items.add PopupItem(id: "ctxDeleteRow", text: "Delete Row...",
+    icon: "icons/16/edit-delete.png",
+    disabled: not w.browseEditable,
+    action: proc() =
+      if not w.actions.onBrowseDelete.isNil: w.actions.onBrowseDelete())
+  items.add PopupItem(separator: true)
+  items.add PopupItem(id: "ctxCopyCell", text: "Copy Cell",
+    icon: "icons/16/edit-copy.png", action: proc() = setClipboard(cellValue))
+  discard w.showPopupMenu(x, y, items)
 
 proc newMainWindow*(actions: WindowActions): MainWindow =
   result = MainWindow(actions: actions, sidebarVisible: true)
@@ -360,6 +578,7 @@ proc newMainWindow*(actions: WindowActions): MainWindow =
   w.browseCellEdit = require[Button](w.root, "browseCellEdit")
   w.browseCellSetNull = require[Button](w.root, "browseCellSetNull")
   w.sqlEditor = require[TextArea](w.root, "sqlEditor")
+  w.sqlGutter = require[Label](w.root, "sqlGutter")
   w.sqlResultHost = require[VBox](w.root, "sqlResultHost")
   w.sqlStatus = require[Label](w.root, "sqlStatus")
   w.statusDb = require[Label](w.root, "statusDb")
@@ -380,6 +599,11 @@ proc newMainWindow*(actions: WindowActions): MainWindow =
   w.setDisabled("miRefresh", true)
   w.setDisabled("miCompact", true)
   w.setDisabled("miIntegrity", true)
+  w.setDisabled("miCreateTrigger", true)
+  w.setDisabled("miImportCsv", true)
+  w.setDisabled("miImportSql", true)
+  w.setDisabled("miExportCsv", true)
+  w.setDisabled("miExportSql", true)
   w.setDisabled("miSave", true)
   w.setDisabled("miRevert", true)
   w.setDisabled("structureRefresh", true)
@@ -411,6 +635,11 @@ proc newMainWindow*(actions: WindowActions): MainWindow =
   w.onClick("miToggleSidebar", proc() = actions.onToggleSidebar())
   w.onClick("miCompact", proc() = actions.onCompact())
   w.onClick("miIntegrity", proc() = actions.onIntegrityCheck())
+  w.onClick("miCreateTrigger", proc() = actions.onCreateTrigger())
+  w.onClick("miImportCsv", proc() = actions.onImportCsv())
+  w.onClick("miImportSql", proc() = actions.onImportSql())
+  w.onClick("miExportCsv", proc() = actions.onExportCsv())
+  w.onClick("miExportSql", proc() = actions.onExportSql())
   w.onClick("miPreferences", proc() = actions.onPreferences())
   w.onClick("miDocs", proc() = actions.onDocumentation())
   w.onClick("miAbout", proc() = actions.onAbout())
@@ -439,6 +668,7 @@ proc newMainWindow*(actions: WindowActions): MainWindow =
   w.onClick("browseCellSetNull", proc() = actions.onBrowseCellSetNull())
   w.onClick("sqlExecute", proc() = actions.onRunSql())
   w.onClick("sqlClear", proc() = w.sqlEditor.text = "")
+  w.onClick("sqlHistory", proc() = w.showSqlHistoryMenu())
 
   w.browseTable.registerEvent(EventChange, proc(e: UIEvent) =
     if not w.updatingUi and not w.actions.onBrowseTableChanged.isNil:
@@ -453,6 +683,10 @@ proc newMainWindow*(actions: WindowActions): MainWindow =
       w.actions.onBrowseCellApply()
     elif e.keyCode == 27 and not w.actions.onBrowseCellCancel.isNil:
       w.actions.onBrowseCellCancel())
+
+  w.sqlEditor.registerEvent(EventChange, proc(e: UIEvent) =
+    w.refreshSqlGutter())
+  w.refreshSqlGutter()
 
   w.dbTree.registerEvent(EventChange, proc(e: UIEvent) =
     if w.updatingUi: return
@@ -477,14 +711,36 @@ proc newMainWindow*(actions: WindowActions): MainWindow =
       if not actions.onNewDatabase.isNil: actions.onNewDatabase()
     of 83: # S
       if not actions.onSaveChanges.isNil: actions.onSaveChanges()
+    of 82: # R
+      if not actions.onRevertChanges.isNil: actions.onRevertChanges()
     of 87: # W
       if not actions.onCloseDatabase.isNil: actions.onCloseDatabase()
     of 81: # Q
       if not actions.onExit.isNil: actions.onExit()
+    of 49: # 1
+      if not actions.onViewStructure.isNil: actions.onViewStructure()
+    of 50: # 2
+      if not actions.onViewBrowse.isNil: actions.onViewBrowse()
+    of 51: # 3
+      if not actions.onViewSql.isNil: actions.onViewSql()
     of 13: # Enter
       if w.tabs.pageIndex == 2 and not actions.onRunSql.isNil:
         actions.onRunSql()
     else: discard)
+
+  # Right-click context menus for sidebar nodes and browse grid cells.
+  screen.instance().registerEvent(EventRightMouseUp, proc(e: MouseEvent) =
+    if hasOpenDialog(): return
+    if not w.popupMenu.isNil and w.popupMenu.hitTest(e.screenX, e.screenY): return
+    let node = w.sidebarNodeAt(e.screenX, e.screenY)
+    if not node.isNil:
+      w.showSidebarContextMenu(node, e.screenX, e.screenY)
+      return
+    if not w.browseGrid.isNil and w.browseGrid.hitTest(e.screenX, e.screenY):
+      let row = w.gridRowAt(e.screenX, e.screenY)
+      let col = w.columnAt(e.screenX, e.screenY)
+      if row >= 0 and col >= 0:
+        w.showGridContextMenu(row, col, e.screenX, e.screenY))
 
   w.setSidebar(SidebarModel(databaseLabel: "Database"))
   w.showStructureEmpty()
@@ -858,8 +1114,65 @@ proc setSqlStatus*(w: MainWindow, text: string, error = false) =
   else:
     w.sqlStatus.swapClass("success-text", "error-text")
 
+proc updateSqlGutter(w: MainWindow) =
+  if w.sqlGutter.isNil or w.sqlEditor.isNil: return
+  let vs = findComponent[VerticalScroll](w.sqlEditor, "textarea-vscroll")
+  if not vs.isNil and vs != w.sqlGutterScroll:
+    w.sqlGutterScroll = vs
+    let self = w
+    let hooked = vs
+    vs.registerEvent(EventChange, proc(e: UIEvent) =
+      if findComponent[VerticalScroll](self.sqlEditor, "textarea-vscroll") == hooked:
+        self.updateSqlGutter())
+  elif vs.isNil:
+    w.sqlGutterScroll = nil
+  let text = w.sqlEditor.text
+  var total = 1
+  for ch in text:
+    if ch == '\n': inc total
+  var first = 0
+  var visible = total
+  if not vs.isNil:
+    first = clamp(int(round(vs.pos())), 0, max(0, total - 1))
+    let maxVisible = max(1, total - int(round(vs.max())))
+    visible = max(1, min(total - first, maxVisible))
+  var lines: seq[string]
+  for i in first ..< min(total, first + visible):
+    lines.add $(i + 1)
+  w.sqlGutter.text = lines.join("\n")
+
+proc refreshSqlGutter(w: MainWindow) =
+  if w.sqlEditor.isNil or w.sqlGutter.isNil: return
+  w.updateSqlGutter()
+  # Layout validation creates or resizes the scrollbar after this call; run a
+  # deferred update so the gutter sees the fresh maximum/visible line count.
+  let self = w
+  callLater(proc() =
+    callLater(proc() =
+      if not self.sqlGutter.isNil and not self.sqlGutter.isDisposed:
+        self.updateSqlGutter()))
+
 proc sqlText*(w: MainWindow): string = w.sqlEditor.text
-proc setSqlText*(w: MainWindow, text: string) = w.sqlEditor.text = text
+proc setSqlText*(w: MainWindow, text: string) =
+  w.sqlEditor.text = text
+  w.refreshSqlGutter()
+
+proc sqlCaretIndex*(w: MainWindow): int =
+  if w.sqlEditor.hasTextInput(): w.sqlEditor.getTextInput().caretIndex else: 0
+
+proc sqlSelectedText*(w: MainWindow): string =
+  if not w.sqlEditor.hasTextInput(): return ""
+  let ti = w.sqlEditor.getTextInput()
+  let a = min(ti.selectionStartIndex, ti.selectionEndIndex)
+  let b = max(ti.selectionStartIndex, ti.selectionEndIndex)
+  if a == b: return ""
+  let runes = w.sqlEditor.text.toRunes
+  let fromIdx = clamp(a, 0, runes.len)
+  let toIdx = clamp(b, 0, runes.len)
+  for i in fromIdx ..< toIdx: result.add runes[i].toUTF8
+
+proc setSqlHistory*(w: MainWindow, items: seq[string]) =
+  w.sqlHistory = items
 
 proc setStatus*(w: MainWindow, dbName, fullPath, connection, tableName,
                 records, modified: string) =
@@ -875,6 +1188,11 @@ proc setDatabaseActions*(w: MainWindow, open, modified, editable: bool) =
   w.setDisabled("miRefresh", not open)
   w.setDisabled("miCompact", not open)
   w.setDisabled("miIntegrity", not open)
+  w.setDisabled("miCreateTrigger", not open or not editable)
+  w.setDisabled("miImportCsv", not open or not editable)
+  w.setDisabled("miImportSql", not open or not editable)
+  w.setDisabled("miExportCsv", not open)
+  w.setDisabled("miExportSql", not open)
   w.setDisabled("tbSave", not modified)
   w.setDisabled("tbRevert", not modified)
   w.setDisabled("miSave", not modified)

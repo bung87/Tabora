@@ -1,6 +1,7 @@
 # Local pinned dependencies and build products
 .deps/
 build/
+dist/
 nimcache/
 rnimcache/
 dnimcache/

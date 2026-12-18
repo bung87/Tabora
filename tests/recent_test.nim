@@ -75,5 +75,25 @@ settings = loadSettings()
 doAssert settings.error.len == 0, settings.error
 doAssert settings.recentPaths == @[legacyDb, files / "missing_legacy.db"]
 
+# SQL history is JSON-backed, newest first, deduplicated and capped.
+doAssert settings.sqlHistory.len == 0
+settings.addSqlHistory("SELECT 1")
+settings.addSqlHistory("  SELECT 1  ")
+settings.addSqlHistory("SELECT 2")
+doAssert settings.sqlHistory == @["SELECT 2", "SELECT 1"]
+for i in 0 ..< 25:
+  settings.addSqlHistory("SELECT " & $i)
+doAssert settings.sqlHistory.len == 20
+doAssert settings.sqlHistory[0] == "SELECT 24"
+settings = loadSettings()
+doAssert settings.error.len == 0, settings.error
+doAssert settings.sqlHistory.len == 20
+doAssert settings.sqlHistory[0] == "SELECT 24"
+doAssert settings.sqlHistory[19] == "SELECT 5"
+settings.clearSqlHistory()
+doAssert settings.sqlHistory.len == 0
+settings = loadSettings()
+doAssert settings.sqlHistory.len == 0
+
 removeDir(root)
 echo "recent test passed"
