@@ -1,0 +1,43 @@
+diff --git a/src/ui/components/button.nim b/src/ui/components/button.nim
+index e72bfa0..41b9034 100644
+--- a/src/ui/components/button.nim
++++ b/src/ui/components/button.nim
+@@ -386,8 +386,9 @@ proc registerButtonEvents*(self: Button) =
+       if not e.buttonDown or not b.evDown: b.addClass(":hover", true, b.recursiveStyling)
+       else: b.addClass(":down", true, b.recursiveStyling)
+     b.evOut = proc(e: MouseEvent) =
+-      if b.toggle and b.selected: return
+-      if not b.remainPressed: b.removeClass(":down", true, b.recursiveStyling)
++      # :down is kept for a selected toggle button (that is its pressed look), but :hover
++      # must always track the pointer or it sticks to menubar buttons after switching menus
++      if not (b.toggle and b.selected) and not b.remainPressed: b.removeClass(":down", true, b.recursiveStyling)
+       b.removeClass(":hover", true, b.recursiveStyling)
+     b.evDownFn = proc(e: MouseEvent) = b.btnOnMouseDown(e)
+     b.evUp = proc(e: MouseEvent) = b.btnOnMouseUp(e)
+diff --git a/src/ui/containers/menus/menu_bar.nim b/src/ui/containers/menus/menu_bar.nim
+index abc82ea..b734507 100644
+--- a/src/ui/containers/menus/menu_bar.nim
++++ b/src/ui/containers/menus/menu_bar.nim
+@@ -59,7 +59,11 @@ proc showMenu(self: MenuBarEvents, index: int, force: bool = false) =
+   if self.currentMenu == menu: return
+   menu.menuBar = self.bar
+   for button in b.buttons:
+-    if button != target: button.selected = false
++    if button != target:
++      button.selected = false
++      # toggle buttons skip :hover removal in their MouseOut handler while selected,
++      # so deselecting alone leaves a stale :hover behind
++      button.removeClass(":hover", true, button.recursiveStyling)
+   target.selected = true
+   self.hideCurrentMenu(force)
+   menu.menuEvents.button = target
+@@ -135,6 +139,9 @@ proc hideCurrentMenu(self: MenuBarEvents, force: bool = false) =
+   self.currentMenu.unregisterEvent(EventMenuSelected, self.menuSelectedCb)
+   self.currentMenu.hide()
+   self.currentButton.selected = false
++  # keep :hover only while the pointer is actually over the button (see showMenu)
++  if not self.currentButton.hitTest(mx, my):
++    self.currentButton.removeClass(":hover", true, self.currentButton.recursiveStyling)
+   self.currentButton = nil
+   self.currentMenu = nil
+ 
