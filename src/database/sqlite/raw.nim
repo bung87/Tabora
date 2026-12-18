@@ -91,6 +91,8 @@ proc sqlite3_reset*(stmt: Stmt): cint {.
 proc sqlite3_clear_bindings*(stmt: Stmt): cint {.
   importc: "sqlite3_clear_bindings", cdecl, dynlib: SqliteLib.}
 
+proc sqlite3_bind_parameter_count*(stmt: Stmt): cint {.
+  importc: "sqlite3_bind_parameter_count", cdecl, dynlib: SqliteLib.}
 proc sqlite3_bind_null*(stmt: Stmt, index: cint): cint {.
   importc: "sqlite3_bind_null", cdecl, dynlib: SqliteLib.}
 proc sqlite3_bind_int64*(stmt: Stmt, index: cint, value: int64): cint {.

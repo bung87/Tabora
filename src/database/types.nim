@@ -37,6 +37,7 @@ type
     defaultValue*: string
     primaryKeyOrder*: int       ## 0 = not part of the primary key, 1..n = key order
     foreignKey*: string         ## display form, e.g. "orders.user_id"
+    generated*: bool            ## computed by SQLite; shown but never written directly
 
   ForeignKeyInfo* = object
     fromColumn*: string

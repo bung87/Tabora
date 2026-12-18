@@ -159,6 +159,76 @@ suite "SQLite driver integration":
     let res = db.query("SELECT * FROM users", @[], 5)
     check res.rows.len == 5
     check res.truncated
+    let none = db.query("SELECT * FROM users", @[], 0)
+    check none.columns.len == 5
+    check none.rows.len == 0
+    check none.truncated
+
+  test "trailing comments are allowed and parameters must match":
+    check db.query("SELECT 1; -- trailing comment", @[], 1).rows[0][0].intVal == 1
+    check db.query("SELECT 2 /* trailing comment */;", @[], 1).rows[0][0].intVal == 2
+    var missingParam = false
+    try:
+      discard db.query("SELECT ?", @[], 1)
+    except DbError as e:
+      missingParam = true
+      check "parameter" in e.msg
+    check missingParam
+    var extraParam = false
+    try:
+      discard db.execute("INSERT INTO users (name) VALUES ('never')", @[dbInt(1)])
+    except DbError as e:
+      extraParam = true
+      check "parameter" in e.msg
+    check extraParam
+    check db.query("SELECT COUNT(*) FROM users WHERE name = 'never'", @[], 1)
+      .rows[0][0].intVal == 0
+
+  test "execute rejects RETURNING without applying changes":
+    discard db.execute("CREATE TABLE returning_probe (id INTEGER PRIMARY KEY, v TEXT)")
+    var rejected = false
+    try:
+      discard db.execute("INSERT INTO returning_probe (v) VALUES ('x') RETURNING id")
+    except DbError as e:
+      rejected = true
+      check "returns rows" in e.msg
+    check rejected
+    check db.query("SELECT COUNT(*) FROM returning_probe", @[], 1)
+      .rows[0][0].intVal == 0
+    discard db.execute("DROP TABLE returning_probe")
+
+  test "generated columns and literal WITHOUT ROWID defaults":
+    discard db.execute("CREATE TABLE generated_probe (id INTEGER PRIMARY KEY, " &
+                       "base INTEGER, doubled INTEGER GENERATED ALWAYS AS (base * 2) STORED)")
+    discard db.execute("CREATE TABLE literal_without_rowid (id INTEGER PRIMARY KEY, " &
+                       "note TEXT DEFAULT 'WITHOUT ROWID')")
+    let schema = db.readSchema()
+    let generated = schema.schemaTable("generated_probe")
+    check generated.columns.len == 3
+    check not generated.columns[0].generated
+    check generated.columns[2].generated
+    var editableNames: seq[string]
+    for col in editableColumns(generated): editableNames.add col.name
+    check editableNames == @["id", "base"]
+    discard db.execute("INSERT INTO generated_probe (base) VALUES (3)")
+    let computed = db.query("SELECT doubled FROM generated_probe", @[], 1)
+    check computed.rows[0][0].intVal == 6
+    check not schema.schemaTable("literal_without_rowid").withoutRowid
+    check schema.schemaTable("settings").withoutRowid
+    discard db.execute("DROP TABLE generated_probe")
+    discard db.execute("DROP TABLE literal_without_rowid")
+
+  test "text with embedded NUL and binary blobs round-trip":
+    discard db.execute("CREATE TABLE value_probe (id INTEGER PRIMARY KEY, t TEXT, b BLOB)")
+    discard db.execute("INSERT INTO value_probe (id, t, b) VALUES (?, ?, ?)",
+                       @[dbInt(1), dbText("a\0b"), dbBlob(@[byte 0, 255, 1])])
+    let row = db.query("SELECT t, b FROM value_probe WHERE id = 1", @[], 1)
+    check row.rows[0][0].kind == dbText
+    check row.rows[0][0].textVal.len == 3
+    check row.rows[0][0].textVal[1] == '\0'
+    check row.rows[0][1].kind == dbBlob
+    check row.rows[0][1].blobVal == @[byte 0, 255, 1]
+    discard db.execute("DROP TABLE value_probe")
 
   test "reopen an existing database":
     db.close()

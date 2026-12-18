@@ -30,6 +30,105 @@ proc check(self: SqliteDriver, rc: cint, sql: string) =
   if rc != SQLITE_OK:
     raise self.lastError(rc, sql)
 
+proc onlyWhitespaceAndComments(text: string): bool =
+  ## True when a prepared statement's tail contains no second statement.
+  var i = 0
+  while i < text.len:
+    case text[i]
+    of ' ', '\t', '\r', '\n', '\f', '\v':
+      inc i
+    of '-':
+      if i + 1 < text.len and text[i + 1] == '-':
+        i += 2
+        while i < text.len and text[i] notin {'\r', '\n'}: inc i
+      else:
+        return false
+    of '/':
+      if i + 1 < text.len and text[i + 1] == '*':
+        i += 2
+        var closed = false
+        while i + 1 < text.len:
+          if text[i] == '*' and text[i + 1] == '/':
+            i += 2
+            closed = true
+            break
+          inc i
+        if not closed: return false
+      else:
+        return false
+    else:
+      return false
+  true
+
+proc hasWithoutRowid(sql: string): bool =
+  ## Identify the table option outside quotes, comments and the column list.
+  var i = 0
+  var depth = 0
+  var sawWithout = false
+  while i < sql.len:
+    let ch = sql[i]
+    case ch
+    of '\'', '"', '`':
+      inc i
+      while i < sql.len:
+        if sql[i] == ch:
+          if i + 1 < sql.len and sql[i + 1] == ch: i += 2
+          else: inc i; break
+        else: inc i
+      sawWithout = false
+    of '[':
+      inc i
+      while i < sql.len and sql[i] != ']': inc i
+      if i < sql.len: inc i
+      sawWithout = false
+    of '-':
+      if i + 1 < sql.len and sql[i + 1] == '-':
+        i += 2
+        while i < sql.len and sql[i] notin {'\r', '\n'}: inc i
+      else:
+        inc i
+        sawWithout = false
+    of '/':
+      if i + 1 < sql.len and sql[i + 1] == '*':
+        i += 2
+        var closed = false
+        while i + 1 < sql.len:
+          if sql[i] == '*' and sql[i + 1] == '/':
+            i += 2
+            closed = true
+            break
+          inc i
+        if not closed: return false
+      else:
+        inc i
+        sawWithout = false
+    of '(':
+      inc depth
+      sawWithout = false
+      inc i
+    of ')':
+      if depth > 0: dec depth
+      sawWithout = false
+      inc i
+    else:
+      if ch in {' ', '\t', '\r', '\n', '\f', '\v'}:
+        inc i
+      elif ch.isAlphaNumeric or ch == '_':
+        let start = i
+        while i < sql.len and (sql[i].isAlphaNumeric or sql[i] == '_'): inc i
+        if depth == 0:
+          let word = sql[start ..< i].toUpperAscii()
+          if word == "WITHOUT":
+            sawWithout = true
+          elif word == "ROWID" and sawWithout:
+            return true
+          else:
+            sawWithout = false
+      else:
+        sawWithout = false
+        inc i
+  false
+
 proc runInternal(self: SqliteDriver, statement: string, params: seq[DbValue],
                  maxRows: int): SqlResult =
   if self.db.isNil:
@@ -49,11 +148,15 @@ proc runInternal(self: SqliteDriver, statement: string, params: seq[DbValue],
 
   var finalizeRc: cint = SQLITE_OK
   try:
-    if not tail.isNil:
-      let remaining = $tail
-      if remaining.strip().len > 0:
-        raise newDbError("Only one SQL statement can be executed at a time",
-                         0, statement)
+    if not tail.isNil and not onlyWhitespaceAndComments($tail):
+      raise newDbError("Only one SQL statement can be executed at a time",
+                       0, statement)
+
+    let expectedParams = int(sqlite3_bind_parameter_count(stmt))
+    if params.len != expectedParams:
+      raise newDbError("SQL statement expects " & $expectedParams &
+                       " parameter(s) but " & $params.len & " were provided",
+                       0, statement)
 
     for i, param in params:
       let index = cint(i + 1)
@@ -80,50 +183,56 @@ proc runInternal(self: SqliteDriver, statement: string, params: seq[DbValue],
       let name = sqlite3_column_name(stmt, i)
       result.columns.add(if name.isNil: "" else: $name)
 
-    var stepRc = sqlite3_step(stmt)
-    if columnCount > 0:
-      var collected = 0
-      while stepRc == SQLITE_ROW:
-        if collected >= maxRows:
-          result.truncated = true
-          break
-        var row: seq[DbValue]
-        row.setLen(int(columnCount))
-        for i in 0 ..< columnCount:
-          case sqlite3_column_type(stmt, i)
-          of SQLITE_NULL:
-            row[i] = dbNullValue()
-          of SQLITE_INTEGER:
-            row[i] = dbInt(sqlite3_column_int64(stmt, i))
-          of SQLITE_FLOAT:
-            row[i] = dbFloat(sqlite3_column_double(stmt, i))
-          of SQLITE_TEXT:
-            let n = int(sqlite3_column_bytes(stmt, i))
-            let p = sqlite3_column_text(stmt, i)
-            var text = newString(n)
-            if n > 0 and not p.isNil:
-              copyMem(text[0].addr, p, n)
-            row[i] = dbText(text)
-          of SQLITE_BLOB:
-            let n = int(sqlite3_column_bytes(stmt, i))
-            let p = sqlite3_column_blob(stmt, i)
-            var bytes = newSeq[byte](n)
-            if n > 0 and not p.isNil:
-              copyMem(bytes[0].addr, p, n)
-            row[i] = dbBlob(bytes)
-          else:
-            row[i] = dbNullValue()
-        result.rows.add(row)
-        inc collected
-        stepRc = sqlite3_step(stmt)
-      if stepRc != SQLITE_DONE and not result.truncated:
-        raise self.lastError(stepRc, statement)
+    if columnCount > 0 and maxRows <= 0:
+      # Never step a row-returning statement when the caller asked for zero
+      # rows: INSERT/UPDATE/DELETE ... RETURNING would otherwise apply changes
+      # before execute() rejects the result columns.
+      result.truncated = true
     else:
-      if stepRc != SQLITE_DONE:
-        raise self.lastError(stepRc, statement)
+      var stepRc = sqlite3_step(stmt)
+      if columnCount > 0:
+        var collected = 0
+        while stepRc == SQLITE_ROW:
+          if collected >= maxRows:
+            result.truncated = true
+            break
+          var row: seq[DbValue]
+          row.setLen(int(columnCount))
+          for i in 0 ..< columnCount:
+            case sqlite3_column_type(stmt, i)
+            of SQLITE_NULL:
+              row[i] = dbNullValue()
+            of SQLITE_INTEGER:
+              row[i] = dbInt(sqlite3_column_int64(stmt, i))
+            of SQLITE_FLOAT:
+              row[i] = dbFloat(sqlite3_column_double(stmt, i))
+            of SQLITE_TEXT:
+              let p = sqlite3_column_text(stmt, i)
+              let n = int(sqlite3_column_bytes(stmt, i))
+              var text = newString(n)
+              if n > 0 and not p.isNil:
+                copyMem(text[0].addr, p, n)
+              row[i] = dbText(text)
+            of SQLITE_BLOB:
+              let p = sqlite3_column_blob(stmt, i)
+              let n = int(sqlite3_column_bytes(stmt, i))
+              var bytes = newSeq[byte](n)
+              if n > 0 and not p.isNil:
+                copyMem(bytes[0].addr, p, n)
+              row[i] = dbBlob(bytes)
+            else:
+              row[i] = dbNullValue()
+          result.rows.add(row)
+          inc collected
+          stepRc = sqlite3_step(stmt)
+        if stepRc != SQLITE_DONE and not result.truncated:
+          raise self.lastError(stepRc, statement)
+      else:
+        if stepRc != SQLITE_DONE:
+          raise self.lastError(stepRc, statement)
 
-    result.changes = int(sqlite3_changes(self.db))
-    result.lastInsertRowid = sqlite3_last_insert_rowid(self.db)
+      result.changes = int(sqlite3_changes(self.db))
+      result.lastInsertRowid = sqlite3_last_insert_rowid(self.db)
     result.elapsedMs = (epochTime() - started) * 1000.0
   finally:
     if not stmt.isNil:
@@ -144,7 +253,9 @@ method open*(self: SqliteDriver, path: string, createNew: bool) =
       raise newDbError("Database file not found: " & path)
 
   var db: Sqlite3 = nil
-  let flags = SQLITE_OPEN_READWRITE or SQLITE_OPEN_CREATE
+  let flags =
+    if createNew: SQLITE_OPEN_READWRITE or SQLITE_OPEN_CREATE
+    else: SQLITE_OPEN_READWRITE
   let rc = sqlite3_open_v2(path.cstring, addr db, flags, nil)
   if rc != SQLITE_OK:
     var message = "Could not open database: " & path
@@ -233,6 +344,9 @@ method isReadOnlyStatement*(self: SqliteDriver, statement: string): bool =
   if stmt.isNil:
     raise newDbError("SQL statement is empty", 0, statement)
   try:
+    if not tail.isNil and not onlyWhitespaceAndComments($tail):
+      raise newDbError("Only one SQL statement can be executed at a time",
+                       0, statement)
     result = sqlite3_stmt_readonly(stmt) != 0
   finally:
     let finalRc = sqlite3_finalize(stmt)
@@ -265,18 +379,20 @@ method readSchema*(self: SqliteDriver): Schema =
     case kind
     of "table", "view":
       var table = TableInfo(name: name, isView: kind == "view", sql: sql)
-      let upperSql = sql.toUpperAscii()
-      table.withoutRowid = upperSql.contains("WITHOUT ROWID")
+      table.withoutRowid = hasWithoutRowid(sql)
 
       let safeName = quoteIdent(name)
-      let columns = self.runInternal("PRAGMA table_info(" & safeName & ")", @[], 10000)
+      let columns = self.runInternal("PRAGMA table_xinfo(" & safeName & ")", @[], 10000)
       for col in columns.rows:
+        let hidden = int(col[6].intVal)
+        if hidden == 1: continue # hidden virtual-table column, not shown by *
         var info = ColumnInfo()
         info.name = col[1].textVal
         info.declaredType = col[2].textVal
         info.notNull = col[3].intVal != 0
         if not col[4].isNull: info.defaultValue = col[4].display()
         info.primaryKeyOrder = int(col[5].intVal)
+        info.generated = hidden == 2 or hidden == 3
         table.columns.add(info)
 
       let fks = self.runInternal("PRAGMA foreign_key_list(" & safeName & ")", @[], 10000)

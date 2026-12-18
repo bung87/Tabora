@@ -126,5 +126,6 @@ proc deleteRow*(db: DatabaseDriver, table: TableInfo, rowKey: DbValue): SqlResul
 
 proc editableColumns*(table: TableInfo): seq[ColumnInfo] =
   for c in table.columns:
+    if c.generated: continue
     if c.declaredType.toUpperAscii().contains("BLOB"): continue
     result.add c

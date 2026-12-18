@@ -623,6 +623,9 @@ proc editCellAt(app: TaboraApp, rowIndex, colIndex: int) =
   if rowIndex < 0 or rowIndex >= app.state.browse.rows.len: return
   if colIndex < 0 or colIndex >= table.columns.len: return
   let colInfo = table.columns[colIndex]
+  if colInfo.generated:
+    app.window.showError("Generated columns are computed by SQLite and cannot be edited.", "Edit Cell")
+    return
   let current = app.state.browse.rows[rowIndex][colIndex]
   let declaredType = colInfo.declaredType.toUpperAscii()
   var initial = ""
@@ -664,6 +667,7 @@ proc browseCellSelected(app: TaboraApp, rowIndex, colIndex: int) =
   if colIndex < 0 or colIndex >= table.columns.len: return
   let current = app.state.browse.rows[rowIndex][colIndex]
   let editable = not table.isView and hasEditableKey(table) and
+                 not table.columns[colIndex].generated and
                  current.kind != dbBlob and current.display().runeLen <= 80
   let value = if current.kind == dbNull: "" else: current.display()
   app.window.setSelectedCell(rowIndex, colIndex, value, current.kind == dbNull, editable)
@@ -674,6 +678,7 @@ proc browseCellApply(app: TaboraApp) =
   let table = app.state.tableInfo()
   if table.name.len == 0 or table.isView or not table.hasEditableKey(): return
   let colInfo = table.columns[col]
+  if colInfo.generated: return
   let text = app.window.cellValueText()
   let pendingNull = app.window.cellPendingNull()
   if (pendingNull or text.len == 0) and colInfo.notNull:
@@ -706,6 +711,7 @@ proc browseCellSetNull(app: TaboraApp) =
   let table = app.state.tableInfo()
   if table.name.len == 0 or table.isView or not table.hasEditableKey(): return
   let colInfo = table.columns[col]
+  if colInfo.generated: return
   if colInfo.notNull:
     app.window.showError("Column '" & colInfo.name & "' does not allow NULL.", "Edit Cell")
     return
