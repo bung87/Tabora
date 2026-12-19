@@ -16,6 +16,7 @@ type
   Sqlite3* = pointer
   Stmt* = pointer
   Destructor* = proc(p: pointer) {.cdecl.}
+  ProgressHandler* = proc(arg: pointer): cint {.cdecl.}
 
 const
   SQLITE_OK* = 0.cint
@@ -51,6 +52,7 @@ const
   SQLITE_OPEN_READONLY* = 0x00000001.cint
   SQLITE_OPEN_READWRITE* = 0x00000002.cint
   SQLITE_OPEN_CREATE* = 0x00000004.cint
+  SQLITE_OPEN_URI* = 0x00000040.cint
 
   SQLITE_INTEGER* = 1.cint
   SQLITE_FLOAT* = 2.cint
@@ -76,6 +78,18 @@ proc sqlite3_busy_timeout*(db: Sqlite3, ms: cint): cint {.
   importc: "sqlite3_busy_timeout", cdecl, dynlib: SqliteLib.}
 proc sqlite3_get_autocommit*(db: Sqlite3): cint {.
   importc: "sqlite3_get_autocommit", cdecl, dynlib: SqliteLib.}
+proc sqlite3_db_readonly*(db: Sqlite3, zDbName: cstring): cint {.
+  importc: "sqlite3_db_readonly", cdecl, dynlib: SqliteLib.}
+proc sqlite3_interrupt*(db: Sqlite3) {.
+  importc: "sqlite3_interrupt", cdecl, dynlib: SqliteLib.}
+proc sqlite3_progress_handler*(db: Sqlite3, nOps: cint,
+                               handler: ProgressHandler, arg: pointer) {.
+  importc: "sqlite3_progress_handler", cdecl, dynlib: SqliteLib.}
+proc sqlite3_table_column_metadata*(db: Sqlite3, zDbName, zTableName,
+                                    zColumnName: cstring,
+                                    pzDataType, pzCollSeq: ptr cstring,
+                                    pNotNull, pPrimaryKey, pAutoinc: ptr cint): cint {.
+  importc: "sqlite3_table_column_metadata", cdecl, dynlib: SqliteLib.}
 proc sqlite3_stmt_readonly*(stmt: Stmt): cint {.
   importc: "sqlite3_stmt_readonly", cdecl, dynlib: SqliteLib.}
 

@@ -10,9 +10,33 @@ type
   DatabaseDriver* = ref object of RootObj
     kind*: DriverKind
     path*: string
+    readOnly*: bool
+    busyTimeoutMs*: int
+    queryTimeoutMs*: int
+
+  OpenOptions* = object
+    createNew*: bool
+    readOnly*: bool
+    uri*: bool
+    busyTimeoutMs*: int = 5000
+    queryTimeoutMs*: int = 30000
+
+const
+  DefaultBusyTimeoutMs* = 5000
+  DefaultQueryTimeoutMs* = 30000
 
 method open*(self: DatabaseDriver, path: string, createNew: bool) {.base.} =
   raise newDbError("Driver " & $self.kind & " does not implement open()")
+
+method openWithOptions*(self: DatabaseDriver, path: string, options: OpenOptions) {.base.} =
+  if options.readOnly or options.uri or
+     options.busyTimeoutMs != DefaultBusyTimeoutMs or
+     options.queryTimeoutMs != DefaultQueryTimeoutMs:
+    raise newDbError("Driver " & $self.kind & " does not support extended open options")
+  self.open(path, options.createNew)
+
+method interrupt*(self: DatabaseDriver) {.base.} =
+  discard
 
 method close*(self: DatabaseDriver) {.base.} =
   raise newDbError("Driver " & $self.kind & " does not implement close()")

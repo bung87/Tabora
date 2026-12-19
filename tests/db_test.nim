@@ -1,6 +1,6 @@
 import std/[os, strutils, unittest]
 import ../src/database/[types, driver, records]
-import ../src/database/sqlite/driver
+import ../src/database/sqlite/[driver, raw]
 
 proc removeIfExists(path: string) =
   if fileExists(path): removeFile(path)
@@ -256,5 +256,145 @@ suite "SQLite driver integration":
       notDb = true
     check notDb
     removeFile(bogus)
+
+  test "prepared statements are cached and reused":
+    let cachePath = getTempDir() / ("tabora_cache_" & $getCurrentProcessId() & ".db")
+    removeIfExists(cachePath)
+    let cached = newSqliteDriver()
+    cached.open(cachePath, createNew = true)
+    discard cached.execute("CREATE TABLE c (id INTEGER PRIMARY KEY, v TEXT)")
+    let insertSql = "INSERT INTO c (v) VALUES (?)"
+    discard cached.execute(insertSql, @[dbText("one")])
+    discard cached.execute(insertSql, @[dbText("two")])
+    check cached.preparedCacheHits() >= 1
+    check cached.preparedCacheSize() > 0
+    let rows = cached.query("SELECT v FROM c ORDER BY id", @[], 10)
+    check rows.rows.len == 2
+    check rows.rows[0][0].textVal == "one"
+    check rows.rows[1][0].textVal == "two"
+    discard cached.query("SELECT * FROM c", @[], 10)
+    discard cached.execute("ALTER TABLE c ADD COLUMN extra TEXT")
+    let afterAlter = cached.query("SELECT * FROM c", @[], 10)
+    check afterAlter.columns == @["id", "v", "extra"]
+    cached.close()
+    removeIfExists(cachePath)
+
+  test "read-only, URI and busy timeout options":
+    let roPath = getTempDir() / ("tabora_ro_" & $getCurrentProcessId() & ".db")
+    removeIfExists(roPath)
+    let writer = newSqliteDriver()
+    writer.open(roPath, createNew = true)
+    discard writer.execute("CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)")
+    discard writer.execute("INSERT INTO t (v) VALUES ('seed')")
+    writer.close()
+
+    let ro = newSqliteDriver()
+    ro.openWithOptions(roPath, OpenOptions(readOnly: true, busyTimeoutMs: 1234))
+    check ro.readOnly
+    check ro.busyTimeoutMs == 1234
+    check ro.query("SELECT v FROM t", @[], 1).rows[0][0].textVal == "seed"
+    var writeFailed = false
+    try:
+      discard ro.execute("INSERT INTO t (v) VALUES ('nope')")
+    except DbError as e:
+      writeFailed = e.code != 0
+    check writeFailed
+    ro.close()
+
+    let uri = newSqliteDriver()
+    uri.openWithOptions("file:" & roPath & "?mode=ro", OpenOptions(uri: true))
+    check uri.readOnly
+    check uri.query("SELECT COUNT(*) FROM t", @[], 1).rows[0][0].intVal == 1
+    uri.close()
+
+    # A short busy timeout makes a locked writer fail promptly instead of hanging.
+    let locker = newSqliteDriver()
+    locker.open(roPath, createNew = false)
+    locker.beginTransaction()
+    discard locker.execute("INSERT INTO t (v) VALUES ('lock')")
+    let contender = newSqliteDriver()
+    contender.openWithOptions(roPath, OpenOptions(busyTimeoutMs: 10))
+    check contender.busyTimeoutMs == 10
+    var busy = false
+    try:
+      discard contender.execute("INSERT INTO t (v) VALUES ('blocked')")
+    except DbError as e:
+      busy = e.code == int(SQLITE_BUSY) or e.msg.toLowerAscii().contains("locked") or
+             e.msg.toLowerAscii().contains("busy")
+    check busy
+    contender.close()
+    locker.rollbackTransaction()
+    locker.close()
+    removeIfExists(roPath)
+
+  test "query timeout interrupts runaway statements":
+    let timeoutPath = getTempDir() / ("tabora_timeout_" & $getCurrentProcessId() & ".db")
+    removeIfExists(timeoutPath)
+    let timed = newSqliteDriver()
+    timed.openWithOptions(timeoutPath, OpenOptions(createNew: true, queryTimeoutMs: 30))
+    check timed.queryTimeoutMs == 30
+    var interrupted = false
+    try:
+      discard timed.query("WITH RECURSIVE cnt(x) AS (VALUES(0) UNION ALL " &
+                          "SELECT x + 1 FROM cnt) SELECT count(*) FROM cnt", @[], 1)
+    except DbError as e:
+      interrupted = e.code == int(SQLITE_INTERRUPT) and e.msg.contains("timed out")
+    check interrupted
+    # The connection remains usable after the interrupt.
+    check timed.query("SELECT 1", @[], 1).rows[0][0].intVal == 1
+    timed.setQueryTimeout(0)
+    check timed.queryTimeoutMs == 0
+    timed.close()
+    removeIfExists(timeoutPath)
+
+  test "schema metadata includes strict, checks, collations, expression indexes and virtual tables":
+    let metaPath = getTempDir() / ("tabora_meta_" & $getCurrentProcessId() & ".db")
+    removeIfExists(metaPath)
+    let meta = newSqliteDriver()
+    meta.open(metaPath, createNew = true)
+    discard meta.execute("CREATE TABLE strict_items (" &
+      "id INTEGER PRIMARY KEY, " &
+      "name TEXT COLLATE NOCASE CHECK(length(name) > 0), " &
+      "qty INTEGER CONSTRAINT qty_nonneg CHECK (qty >= 0)) STRICT")
+    discard meta.execute("CREATE INDEX idx_expr ON strict_items (lower(name)) WHERE qty > 0")
+    discard meta.execute("CREATE VIRTUAL TABLE docs USING fts5(title, body)")
+    let schema = meta.readSchema()
+    let strictTable = schema.schemaTable("strict_items")
+    check strictTable.strict
+    check not strictTable.withoutRowid
+    check not strictTable.virtual
+    check strictTable.checks.len == 2
+    check "length(name) > 0" in strictTable.checks
+    check "qty >= 0" in strictTable.checks
+    check strictTable.columns.len == 3
+    check strictTable.columns[1].collation.toUpperAscii() == "NOCASE"
+    check strictTable.columns[2].collation.toUpperAscii() == "BINARY"
+    var exprIndex: IndexInfo
+    for idx in schema.indexes:
+      if idx.name == "idx_expr": exprIndex = idx
+    check exprIndex.name == "idx_expr"
+    check exprIndex.partial
+    check exprIndex.columns.len == 0
+    check exprIndex.expressions == @["lower(name)"]
+    let docs = schema.schemaTable("docs")
+    check docs.virtual
+    check docs.columns.len == 2
+    var hiddenNames: seq[string]
+    for col in docs.hiddenColumns: hiddenNames.add col.name
+    check "rank" in hiddenNames
+    meta.close()
+    removeIfExists(metaPath)
+
+  test "single-statement classification stays explicit":
+    db.open(dbPath, createNew = false)
+    check db.isReadOnlyStatement("SELECT 1")
+    check not db.isReadOnlyStatement("INSERT INTO users (name) VALUES ('x')")
+    var raised = false
+    try:
+      discard db.isReadOnlyStatement("SELECT 1; SELECT 2")
+    except DbError:
+      raised = true
+    check raised
+    db.close()
 
   removeIfExists(dbPath)

@@ -38,6 +38,8 @@ type
     primaryKeyOrder*: int       ## 0 = not part of the primary key, 1..n = key order
     foreignKey*: string         ## display form, e.g. "orders.user_id"
     generated*: bool            ## computed by SQLite; shown but never written directly
+    collation*: string          ## explicit/default collation sequence name
+    hidden*: bool               ## hidden virtual-table column (not returned by *)
 
   ForeignKeyInfo* = object
     fromColumn*: string
@@ -51,7 +53,11 @@ type
     isView*: bool
     sql*: string
     withoutRowid*: bool
+    strict*: bool
+    virtual*: bool
     columns*: seq[ColumnInfo]
+    hiddenColumns*: seq[ColumnInfo]  ## hidden virtual-table columns
+    checks*: seq[string]             ## CHECK constraint expressions
     foreignKeys*: seq[ForeignKeyInfo]
 
   IndexInfo* = object
@@ -60,6 +66,7 @@ type
     unique*: bool
     partial*: bool
     columns*: seq[string]
+    expressions*: seq[string]    ## expression-index terms (columns with NULL name)
     sql*: string
 
   TriggerInfo* = object

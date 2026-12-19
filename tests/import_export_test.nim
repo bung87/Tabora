@@ -101,6 +101,30 @@ doAssert check.rows[1][0].textVal == "B2"
 doAssert check.rows[1][1].textVal == "line 1\nline 2"
 doAssert check.rows[1][2].textVal == ""
 
+# CSV import infers INTEGER/REAL/TEXT columns and supports headerless files.
+doAssert inferCsvColumnType(@[@["1", "2.5", "007"], @["2", "3.5", "8"]], 0, 0) == cctInteger
+doAssert inferCsvColumnType(@[@["1", "2.5", "007"], @["2", "3.5", "8"]], 1, 0) == cctReal
+doAssert inferCsvColumnType(@[@["1", "2.5", "007"], @["2", "3.5", "8"]], 2, 0) == cctText
+let typedImported = app.importCsvText(
+  "1,2.5,alpha\n" &
+  "2,,beta\n", "typed_csv", CsvImportOptions(hasHeader: false, inferTypes: true))
+doAssert typedImported
+app.saveChanges()
+let typedTable = app.state.schema.schemaTable("typed_csv")
+doAssert typedTable.columns.len == 3
+doAssert typedTable.columns[0].name == "column1"
+doAssert typedTable.columns[0].declaredType == "INTEGER"
+doAssert typedTable.columns[1].declaredType == "REAL"
+doAssert typedTable.columns[2].declaredType == "TEXT"
+let typedRows = app.state.driver.query(
+  "SELECT column1, column2, column3 FROM typed_csv ORDER BY column1", @[], 10)
+doAssert typedRows.rows.len == 2
+doAssert typedRows.rows[0][0].kind == dbInteger and typedRows.rows[0][0].intVal == 1
+doAssert typedRows.rows[0][1].kind == dbFloat
+doAssert typedRows.rows[0][2].textVal == "alpha"
+doAssert typedRows.rows[1][1].kind == dbNull, "empty numeric cell imports as NULL"
+doAssert typedRows.rows[1][2].textVal == "beta"
+
 # Duplicate table names are rejected explicitly.
 doAssert not app.importCsvText("a,b\n1,2\n", "IMPORTED_CSV")
 dismissDialog()

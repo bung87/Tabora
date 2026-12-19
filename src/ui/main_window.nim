@@ -24,6 +24,7 @@ import ui/util/variant
 import ./variant_helpers
 import ./grid
 import ./scale
+import ../app/sql_highlight
 
 type
   PopupItem* = object
@@ -49,6 +50,7 @@ type
 
   WindowActions* = object
     onOpenDatabase*: proc()
+    onOpenReadOnlyDatabase*: proc()
     onNewDatabase*: proc()
     onOpenRecent*: proc(path: string)
     onClearRecent*: proc()
@@ -61,6 +63,7 @@ type
     onCreateIndex*: proc()
     onExecuteSql*: proc()
     onRunSql*: proc()
+    onRunSqlScript*: proc()
     onCompact*: proc()
     onIntegrityCheck*: proc()
     onPreferences*: proc()
@@ -164,6 +167,7 @@ const MainLayout = """
   <menubar id="menuBar" width="100%" styleName="app-menubar">
     <menu id="fileMenu" text="File">
       <menuitem id="miOpen" text="Open Database..." icon="icons/16/document-open.png" shortcutText="Ctrl+O"/>
+      <menuitem id="miOpenReadOnly" text="Open Database Read-Only..." icon="icons/16/document-open.png"/>
       <menuitem id="miNew" text="New Database..." icon="icons/16/document-new.png" shortcutText="Ctrl+N"/>
       <menu id="recentMenu" text="Recent Databases" icon="icons/16/document-open-recent.png"/>
       <menuseparator/>
@@ -277,6 +281,7 @@ const MainLayout = """
         <vbox id="sqlPage" text="Execute SQL" icon="icons/16/utilities-terminal.png" width="100%" height="100%" style="spacing:0;padding:0;">
           <hbox width="100%" styleName="sectionbar">
             <button id="sqlExecute" text="Execute" icon="icons/16/system-run.png" styleName="smallbutton" tooltip="Execute SQL (Ctrl+Enter)" verticalAlign="center"/>
+            <button id="sqlExecuteAll" text="Execute All" icon="icons/16/system-run.png" styleName="smallbutton" tooltip="Execute all statements (Ctrl+Shift+Enter)" verticalAlign="center"/>
             <button id="sqlClear" text="Clear" icon="icons/16/edit-clear.png" styleName="smallbutton" tooltip="Clear editor" verticalAlign="center"/>
             <button id="sqlHistory" text="History" icon="icons/16/document-open-recent.png" styleName="smallbutton" tooltip="Recent SQL statements" verticalAlign="center"/>
             <spacer width="100%"/>
@@ -363,6 +368,7 @@ proc clearDropDown*(w: MainWindow, dd: DropDown)
 proc columnAt*(w: MainWindow, screenX, screenY: float): int
 
 proc refreshSqlGutter(w: MainWindow)
+proc refreshSqlHighlight(w: MainWindow)
 
 proc updateSqlGutter(w: MainWindow)
 
@@ -619,10 +625,12 @@ proc newMainWindow*(actions: WindowActions): MainWindow =
   w.setDisabled("browseClear", true)
   w.setDisabled("browseCellSetNull", true)
   w.setDisabled("sqlExecute", true)
+  w.setDisabled("sqlExecuteAll", true)
   w.setDisabled("browseTable", true)
 
   # Menu actions
   w.onClick("miOpen", proc() = actions.onOpenDatabase())
+  w.onClick("miOpenReadOnly", proc() = actions.onOpenReadOnlyDatabase())
   w.onClick("miNew", proc() = actions.onNewDatabase())
   w.onClick("miCloseDb", proc() = actions.onCloseDatabase())
   w.onClick("miSave", proc() = actions.onSaveChanges())
@@ -667,6 +675,7 @@ proc newMainWindow*(actions: WindowActions): MainWindow =
   w.onClick("browseCellEdit", proc() = actions.onBrowseCellEdit())
   w.onClick("browseCellSetNull", proc() = actions.onBrowseCellSetNull())
   w.onClick("sqlExecute", proc() = actions.onRunSql())
+  w.onClick("sqlExecuteAll", proc() = actions.onRunSqlScript())
   w.onClick("sqlClear", proc() = w.sqlEditor.text = "")
   w.onClick("sqlHistory", proc() = w.showSqlHistoryMenu())
 
@@ -685,8 +694,10 @@ proc newMainWindow*(actions: WindowActions): MainWindow =
       w.actions.onBrowseCellCancel())
 
   w.sqlEditor.registerEvent(EventChange, proc(e: UIEvent) =
-    w.refreshSqlGutter())
+    w.refreshSqlGutter()
+    w.refreshSqlHighlight())
   w.refreshSqlGutter()
+  w.refreshSqlHighlight()
 
   w.dbTree.registerEvent(EventChange, proc(e: UIEvent) =
     if w.updatingUi: return
@@ -724,8 +735,11 @@ proc newMainWindow*(actions: WindowActions): MainWindow =
     of 51: # 3
       if not actions.onViewSql.isNil: actions.onViewSql()
     of 13: # Enter
-      if w.tabs.pageIndex == 2 and not actions.onRunSql.isNil:
-        actions.onRunSql()
+      if w.tabs.pageIndex == 2:
+        if e.shiftKey and not actions.onRunSqlScript.isNil:
+          actions.onRunSqlScript()
+        elif not actions.onRunSql.isNil:
+          actions.onRunSql()
     else: discard)
 
   # Right-click context menus for sidebar nodes and browse grid cells.
@@ -1141,6 +1155,15 @@ proc updateSqlGutter(w: MainWindow) =
     lines.add $(i + 1)
   w.sqlGutter.text = lines.join("\n")
 
+proc refreshSqlHighlight(w: MainWindow) =
+  if w.sqlEditor.isNil: return
+  let text = w.sqlEditor.text
+  var spans: seq[TextColorSpan]
+  for token in highlightSql(text):
+    spans.add TextColorSpan(start: token.start, finish: token.finish,
+                            rgb: sqlHighlightRgb(token.kind))
+  w.sqlEditor.setColorSpans(spans)
+
 proc refreshSqlGutter(w: MainWindow) =
   if w.sqlEditor.isNil or w.sqlGutter.isNil: return
   w.updateSqlGutter()
@@ -1156,6 +1179,7 @@ proc sqlText*(w: MainWindow): string = w.sqlEditor.text
 proc setSqlText*(w: MainWindow, text: string) =
   w.sqlEditor.text = text
   w.refreshSqlGutter()
+  w.refreshSqlHighlight()
 
 proc sqlCaretIndex*(w: MainWindow): int =
   if w.sqlEditor.hasTextInput(): w.sqlEditor.getTextInput().caretIndex else: 0
@@ -1202,6 +1226,7 @@ proc setDatabaseActions*(w: MainWindow, open, modified, editable: bool) =
   w.setDisabled("tbCreateIndex", not open or not editable)
   w.setDisabled("structureRefresh", not open)
   w.setDisabled("sqlExecute", not open)
+  w.setDisabled("sqlExecuteAll", not open)
 
 proc toggleSidebar*(w: MainWindow) =
   w.sidebarVisible = not w.sidebarVisible

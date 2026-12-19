@@ -55,7 +55,10 @@ These are framework limitations, not hidden by Tabora:
 
 1. **No native menu bar.** `menubar` is an in-window component. It looks like a desktop menu bar
    and opens real popup menus, but it is not an OS menu bar.
-2. **No syntax highlighting** in `textarea`. The SQL editor is a plain multi-line editor.
+2. **No syntax highlighting in `textarea` upstream.** Tabora's local
+   `patches/nimui-text-colors.patch` adds rune-indexed color spans to the pixie
+   editor; `src/app/sql_highlight.nim` tokenizes SQL and the Execute SQL editor
+   colors keywords, strings, comments, numbers, parameters and operators.
 3. **No built-in cell editing in `tableview`.** Cells are labels. Tabora implements explicit
    edit dialogs and parameterized `UPDATE` statements instead.
 4. **No row header widget.** The browse grid uses a synthetic `#` column for row numbers.
@@ -200,10 +203,12 @@ Rules enforced by the implementation:
 
 `database/driver.nim` exposes only what all four targets can reasonably provide:
 
-- open / close / `isOpen`
+- open / openWithOptions (read-only, URI, busy/query timeout) / close / `isOpen`
 - `query(statement, params, maxRows)` → columns, rows, elapsed time, truncated flag
 - `execute(statement, params)` → affected rows, last insert rowid
-- `readSchema()` → tables, views, indexes, triggers, columns, foreign keys
+- `isReadOnlyStatement()` and `interrupt()`
+- `readSchema()` → tables, views, indexes, triggers, columns, generated/hidden columns, strict/checks/
+  collations, expression-index terms, foreign keys
 - `begin` / `commit` / `rollback` / `inTransaction`
 
 SQLite is the only implemented driver. libSQL will be a separate driver using libSQL's own
@@ -216,33 +221,42 @@ their capabilities genuinely match; unsupported operations will be reported expl
 
 Implemented operations:
 
-- Open an existing database file (must exist).
+- Open an existing database file (read/write or read-only), URI filenames, configurable busy
+  and query timeouts.
 - Create a new database file.
-- Read tables, views, indexes, triggers, columns, primary keys, nullability, defaults and foreign keys.
+- Read tables, views, indexes, triggers, columns, primary keys, nullability, defaults, foreign
+  keys, generated/hidden columns, STRICT tables, CHECK constraints, collations, expression-index
+  terms and virtual-table metadata.
 - Structure grid for every table/view.
 - Browse a table with paging, filtering, row numbers and scroll.
 - Insert a row through a generated form (defaults allowed).
 - Edit a field through a parameterized `UPDATE`.
 - Delete the selected row after confirmation.
 - Execute SQL with bound parameters only where the UI provides values; ad-hoc SQL is executed as
-  written, exactly like DB Browser's Execute SQL tab.
+  written, exactly like DB Browser's Execute SQL tab. Execute All runs multi-statement scripts
+  with per-statement classification; writes stay in one transaction unless the script has
+  explicit transaction control, and runtime errors roll back a transaction started by the script.
+- Out-of-process/interrupt cancellation (`sqlite3_interrupt`) and progress-handler query timeouts;
+  prepared statements are cached and the cache is cleared on schema-changing statements.
 - Show result grids, status, elapsed time and errors.
 - Save and revert uncommitted changes.
 - Compact (`VACUUM`) and integrity check (`PRAGMA integrity_check`).
 - Recent databases (persisted in the platform config directory).
 - Preferences: rows per page (persisted).
-- SQL editor line-number gutter; execute selection or statement at cursor; persisted SQL history.
+- SQL editor syntax highlighting (keywords, strings, comments, numbers, parameters and operators)
+  with live updates on edit; line-number gutter; execute selection or statement at cursor;
+  persisted SQL history.
 - Sidebar and grid context menus; keyboard shortcuts matching menu labels.
 - Schema editing: rename table, edit view/index/trigger SQL via drop+recreate in a savepoint,
   create unique/regular index, create trigger, drop with confirmation.
-- CSV import/export and full SQL dump export; imports participate in the normal transaction.
+- CSV import/export (header/headerless, optional type inference to INTEGER/REAL/TEXT) and full
+  SQL dump export; imports participate in the normal transaction.
 
 Explicit non-goals for the SQLite MVP:
 
 - Visual table designer beyond name + column-definition SQL.
 - Native OS menu, grid column resizing/reordering and screen-reader accessibility (blocked by
   NimUI 0.1 APIs; documented rather than faked).
-- SQL syntax highlighting.
 - Attachments, encryption and remote database access.
 - WITHOUT ROWID editing is detected and disabled unless a single-column primary key exists.
 - No binary-cell editor: BLOBs are displayed as `<BLOB n bytes>` and are read-only in the grid.

@@ -45,7 +45,10 @@ Exit gate: a minimal native window runs and the actual framework surface is docu
 
 - [x] Explicit C API bindings, errors surfaced as `DbError`.
 - [x] Open existing file and create a new database.
-- [x] Schema inspection: tables, views, indexes, triggers, columns, PK, NOT NULL, defaults, FKs.
+- [x] Schema inspection: tables, views, indexes, triggers, columns, PK, NOT NULL, defaults, FKs,
+      generated/hidden columns, STRICT tables, CHECK constraints, collations, expression-index terms.
+- [x] Open options: read-only, URI filenames, configurable busy and query timeouts; query interrupt
+      and progress-handler timeout; prepared-statement cache cleared on schema changes.
 - [x] Parameterized `SELECT` / `INSERT` / `UPDATE` / `DELETE`.
 - [x] Paged browsing (`LIMIT/OFFSET`), total count, text filter.
 - [x] Hybrid pager: Prev/Next page navigation plus scroll-near-end incremental page append;
@@ -62,7 +65,8 @@ Exit gate: a minimal native window runs and the actual framework surface is docu
 - [x] Browse grid populated from the real table, including row numbers.
 - [x] Page controls, filter, refresh.
 - [x] Insert row form, edit cell dialog, delete selected row.
-- [x] SQL editor + Execute action + result grid + timing + error display.
+- [x] SQL editor + Execute/Execute All actions + result grid + timing + error display.
+- [x] Open database read-only menu action; read-only status and write-action guards.
 - [x] Save / Revert toolbar and menu states.
 - [x] Recent databases.
 - [x] Preferences (rows per page).
@@ -166,13 +170,16 @@ using the supported client.
       **Blocked:** NimUI's `header`/`tableview` exposes no column resize or reorder API.
       Columns use computed starting widths; implementing this requires upstream support or a
       local grid replacement.
-- [x] SQL editor improvements: line numbers, current-statement execution, history.
-      Line-number gutter tracks vertical scroll; selection runs verbatim, otherwise the statement
-      at the caret runs (trigger-aware). History persists as JSON (`sql_history.json`, newest
-      first, deduplicated, capped at 20) and has a History popup with Clear. Covered by
-      `tests/sql_text_test.nim`, `tests/recent_test.nim` and `tests/polish_ui_test.nim`.
+- [x] SQL editor improvements: syntax highlighting, line numbers, current-statement execution, history.
+      Keywords, strings, comments, numbers, parameters and operators are colored live through
+      Tabora's `patches/nimui-text-colors.patch`; the tokenizer is covered by
+      `tests/sql_highlight_test.nim`. Line-number gutter tracks vertical scroll; selection runs
+      verbatim, otherwise the statement at the caret runs (trigger-aware). History persists as JSON
+      (`sql_history.json`, newest first, deduplicated, capped at 20) and has a History popup with
+      Clear. Covered by `tests/sql_text_test.nim`, `tests/recent_test.nim` and `tests/polish_ui_test.nim`.
 - [x] Import/export (CSV/SQL dump).
       File menu actions for CSV import, SQL import, table CSV export and database SQL dump.
+      CSV import supports header/headerless files and optional type inference (INTEGER/REAL/TEXT).
       Exports include schema + data (tables, indexes, views, triggers); all tables are created
       before data is inserted, foreign-key checks are deferred during import, and imports respect
       the current transaction. Covered by `tests/import_export_test.nim`.

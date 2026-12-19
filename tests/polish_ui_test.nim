@@ -16,6 +16,7 @@ import ui/backend/renderer/pixie/text_input_impl
 import ../src/ui/theme
 import ../src/app/application
 import ../src/app/state
+import ../src/app/sql_highlight
 import ../src/ui/main_window
 import ../src/database/[types, driver]
 import ../src/database/sqlite/driver
@@ -115,6 +116,28 @@ app.window.setSqlText("SELECT 1;\nSELECT 2;\nSELECT 3;")
 settle()
 doAssert sqlGutter.getTextDisplay().textVal == "1\n2\n3",
   "gutter=" & sqlGutter.getTextDisplay().textVal
+
+# Syntax highlighting applies color spans to the SQL editor and updates on change.
+app.window.setSqlText("-- note\nSELECT 'x', 42, ?1;")
+settle()
+var seenKinds: set[SqlHighlightKind] = {}
+for span in sqlEditor.colorSpans():
+  for kind in SqlHighlightKind:
+    if span.rgb == sqlHighlightRgb(kind):
+      seenKinds.incl kind
+doAssert shComment in seenKinds, "comment should be highlighted"
+doAssert shKeyword in seenKinds, "keyword should be highlighted"
+doAssert shString in seenKinds, "string should be highlighted"
+doAssert shNumber in seenKinds, "number should be highlighted"
+doAssert shParameter in seenKinds, "parameter should be highlighted"
+app.window.setSqlText("SELECT 1;")
+settle()
+doAssert sqlEditor.colorSpans().len > 0
+for span in sqlEditor.colorSpans():
+  for kind in SqlHighlightKind:
+    doAssert span.rgb != sqlHighlightRgb(shComment), "old comment span should be gone"
+app.window.setSqlText("SELECT 1;\nSELECT 2;\nSELECT 3;")
+settle()
 
 var manyLines = ""
 for i in 1 .. 80:

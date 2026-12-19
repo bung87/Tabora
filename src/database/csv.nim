@@ -1,6 +1,55 @@
 ## CSV encoding and parsing (RFC 4180 style). Pure functions, no DB or UI imports.
 
-import std/strutils
+import std/[strutils, math]
+
+type
+  CsvColumnType* = enum
+    cctText = "TEXT"
+    cctInteger = "INTEGER"
+    cctReal = "REAL"
+
+  CsvImportOptions* = object
+    hasHeader*: bool = true
+    inferTypes*: bool = true
+
+proc inferCsvColumnType*(rows: seq[seq[string]], column: int,
+                         startRow: int): CsvColumnType =
+  ## Choose TEXT, INTEGER or REAL from the non-empty cells in a column.
+  ## Leading-zero integers stay TEXT so codes such as "007" are preserved.
+  var sawValue = false
+  var sawInt = false
+  var sawReal = false
+  for r in startRow ..< rows.len:
+    if column < 0 or column >= rows[r].len: continue
+    let cell = rows[r][column]
+    if cell.strip().len == 0: continue
+    sawValue = true
+    let trimmed = cell.strip()
+    var isInt = false
+    try:
+      discard parseBiggestInt(trimmed)
+      isInt = true
+    except ValueError:
+      discard
+    if isInt:
+      if trimmed.len > 1 and trimmed[0] == '0': return cctText
+      if trimmed.len > 2 and trimmed[0] == '-' and trimmed[1] == '0': return cctText
+      sawInt = true
+      continue
+    var isReal = false
+    try:
+      let f = parseFloat(trimmed)
+      isReal = classify(f) notin {fcNan, fcInf, fcNegInf}
+    except ValueError:
+      discard
+    if isReal:
+      sawReal = true
+    else:
+      return cctText
+  if not sawValue: cctText
+  elif sawReal: cctReal
+  elif sawInt: cctInteger
+  else: cctText
 
 proc csvField(field: string): string =
   var needsQuotes = false

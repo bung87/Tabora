@@ -130,6 +130,8 @@ proc updateStatus(app: TaboraApp) =
     dbName = extractFilename(app.state.dbPath)
     fullPath = app.state.dbPath
     connection = "Connected · " & app.state.driver.version()
+    if app.state.driver.readOnly:
+      connection.add " · read-only"
     if app.state.currentTable.len > 0:
       var label = app.state.currentTable
       let info = app.state.tableInfo()
@@ -141,10 +143,12 @@ proc updateStatus(app: TaboraApp) =
         if app.state.browse.total > 0 and int64(app.state.browse.rows.len) < app.state.browse.total:
           records.add " · " & $app.state.browse.rows.len & " loaded"
     if app.state.driver.inTransaction(): modified = "Modified — uncommitted"
+    elif app.state.driver.readOnly: modified = "Read-only"
     else: modified = "Saved"
 
   app.window.setStatus(dbName, fullPath, connection, tableName, records, modified)
-  app.window.setDatabaseActions(open, open and app.state.driver.inTransaction(), open)
+  app.window.setDatabaseActions(open, open and app.state.driver.inTransaction(),
+                                open and not app.state.driver.readOnly)
 
 proc resetUi(app: TaboraApp) =
   app.state.schema = Schema()
@@ -284,7 +288,8 @@ proc loadWindow(app: TaboraApp, basePage, throughPage, currentPage: int,
     return
 
   app.window.setBrowseGrid(app.browseGridModel(table))
-  app.window.setBrowseAvailability(true, not table.isView and table.hasEditableKey())
+  app.window.setBrowseAvailability(true, not app.state.driver.readOnly and
+                                     not table.isView and table.hasEditableKey())
   app.updatePager()
   app.window.setBrowseFilter(app.state.browseFilter)
   if selectRow >= 0 and selectRow < app.state.browse.rows.len:
@@ -359,6 +364,9 @@ proc browseScrolled*(app: TaboraApp) =
 
 proc performWrite(app: TaboraApp, action: proc(), onSuccess: proc()) =
   let driver = app.state.driver
+  if driver.readOnly:
+    app.window.showError("The database is open read-only.", "Read-Only Database")
+    return
   let startedHere = not driver.inTransaction()
   try:
     if startedHere: driver.beginTransaction()
@@ -397,10 +405,10 @@ proc gotoLastPage(app: TaboraApp) =
   except DbError as e:
     app.window.showError(e.msg, "Browse Data")
 
-proc doOpen(app: TaboraApp, path: string, createNew: bool) =
+proc doOpen(app: TaboraApp, path: string, options: OpenOptions) =
   let candidate = newSqliteDriver()
   try:
-    candidate.open(path, createNew)
+    candidate.openWithOptions(path, options)
     let newSchema = candidate.readSchema()
 
     if not app.state.driver.isNil:
@@ -433,8 +441,9 @@ proc doOpen(app: TaboraApp, path: string, createNew: bool) =
     app.window.switchToStructure()
 
     app.state.settings.error = ""
-    app.state.settings.rememberDatabase(path)
-    app.window.setRecentDatabases(app.state.settings.recentPaths)
+    if not options.uri:
+      app.state.settings.rememberDatabase(path)
+      app.window.setRecentDatabases(app.state.settings.recentPaths)
 
     app.applySchemaUi()
 
@@ -472,10 +481,16 @@ proc resolvePendingChanges(app: TaboraApp, message: string, next: proc()) =
       next(),
     proc() = discard)
 
-proc openDatabase*(app: TaboraApp, path: string, createNew = false) =
+proc openDatabase*(app: TaboraApp, path: string, createNew = false,
+                   readOnly = false, uri = false,
+                   busyTimeoutMs = DefaultBusyTimeoutMs,
+                   queryTimeoutMs = DefaultQueryTimeoutMs) =
+  let options = OpenOptions(createNew: createNew, readOnly: readOnly, uri: uri,
+                            busyTimeoutMs: busyTimeoutMs,
+                            queryTimeoutMs: queryTimeoutMs)
   app.resolvePendingChanges(
     "The current database has uncommitted changes. Save them before opening another database?",
-    proc() = app.doOpen(path, createNew))
+    proc() = app.doOpen(path, options))
 
 proc closeDatabase*(app: TaboraApp): bool =
   if not app.state.isOpen(): return true
@@ -510,6 +525,13 @@ proc chooseOpen(app: TaboraApp) =
     proc(paths: seq[string], cancelled: bool) =
       if not cancelled and paths.len > 0:
         app.openDatabase(paths[0], false))
+
+proc chooseOpenReadOnly(app: TaboraApp) =
+  requestFileDialog(fdOpenFile, "Open SQLite Database (Read-Only)",
+    @[("SQLite databases", "db;sqlite;sqlite3"), ("All files", "*")], "", false,
+    proc(paths: seq[string], cancelled: bool) =
+      if not cancelled and paths.len > 0:
+        app.openDatabase(paths[0], false, readOnly = true))
 
 proc chooseNew(app: TaboraApp) =
   requestFileDialog(fdSaveFile, "New SQLite Database",
@@ -771,6 +793,31 @@ proc leadingKeyword(sql: string): string =
     result.add sql[i].toUpperAscii()
     inc i
 
+proc presentSqlResult(app: TaboraApp, res: SqlResult, prefix = "",
+                      title = "Statement completed") =
+  app.state.sqlResult = res
+  app.state.sqlHasResult = true
+
+  if res.columns.len > 0:
+    var model = GridModel()
+    for i, name in res.columns:
+      model.columns.add GridColumn(key: "c" & $i, title: name,
+        width: min(320.0, max(90.0, float(name.len) * 8.0 + 60.0)))
+    for row in res.rows:
+      var values: seq[string]
+      for value in row: values.add value.display()
+      model.rows.add values
+    app.window.setSqlResult(model)
+    var status = prefix & $res.rows.len & (if res.rows.len == 1: " row" else: " rows") &
+                 " · " & formatMs(res.elapsedMs)
+    if res.truncated:
+      status.add " · showing first " & $SqlRowLimit
+    app.window.setSqlStatus(status)
+  else:
+    let changed = $res.changes & (if res.changes == 1: " row changed" else: " rows changed")
+    app.window.showSqlMessage(title, prefix & changed & " · " & formatMs(res.elapsedMs), false)
+    app.window.setSqlStatus("Completed · " & formatMs(res.elapsedMs))
+
 proc executeSql*(app: TaboraApp) =
   if not app.state.isOpen():
     app.window.setSqlStatus("Open a database before executing SQL", true)
@@ -826,29 +873,7 @@ proc executeSql*(app: TaboraApp) =
     app.updateStatus()
     return
 
-  app.state.sqlResult = res
-  app.state.sqlHasResult = true
-
-  if res.columns.len > 0:
-    var model = GridModel()
-    for i, name in res.columns:
-      model.columns.add GridColumn(key: "c" & $i, title: name,
-        width: min(320.0, max(90.0, float(name.len) * 8.0 + 60.0)))
-    for row in res.rows:
-      var values: seq[string]
-      for value in row: values.add value.display()
-      model.rows.add values
-    app.window.setSqlResult(model)
-    var status = $res.rows.len & (if res.rows.len == 1: " row" else: " rows") &
-                 " · " & formatMs(res.elapsedMs)
-    if res.truncated:
-      status.add " · showing first " & $SqlRowLimit
-    app.window.setSqlStatus(status)
-  else:
-    let changed = $res.changes & (if res.changes == 1: " row changed" else: " rows changed")
-    app.window.showSqlMessage("Statement completed",
-      changed & " · " & formatMs(res.elapsedMs), false)
-    app.window.setSqlStatus("Completed · " & formatMs(res.elapsedMs))
+  app.presentSqlResult(res)
 
   if not readOnly or manualControl or vacuum:
     if keyword in ["ROLLBACK", "COMMIT", "END"]:
@@ -860,6 +885,122 @@ proc executeSql*(app: TaboraApp) =
     else:
       app.refreshSchema()
   app.updateStatus()
+
+proc executeSqlScript*(app: TaboraApp) =
+  ## Execute every statement in the SQL editor (or selection) as one script.
+  ## Each statement is classified before execution starts so syntax errors do
+  ## not leave earlier statements applied. Writes stay in one uncommitted
+  ## transaction unless the script contains explicit transaction control.
+  if not app.state.isOpen():
+    app.window.setSqlStatus("Open a database before executing SQL", true)
+    return
+  var script = app.window.sqlSelectedText().strip()
+  if script.len == 0:
+    script = app.window.sqlText().strip()
+  if script.len == 0:
+    app.window.setSqlStatus("SQL script is empty", true)
+    return
+  let statements = splitSqlStatements(script)
+  if statements.len == 0:
+    app.window.setSqlStatus("SQL script is empty", true)
+    return
+
+  app.state.settings.error = ""
+  app.state.settings.addSqlHistory(script)
+  app.window.setSqlHistory(app.state.settings.sqlHistory)
+  if app.state.settings.error.len > 0:
+    let historyError = app.state.settings.error
+    app.state.settings.error = ""
+    app.window.showInfo(historyError, "SQL History")
+
+  type PlannedStatement = object
+    stmt: string
+    readOnly: bool
+    manualControl: bool
+    vacuum: bool
+  var plan: seq[PlannedStatement]
+  var needsWrite = false
+  var hasManual = false
+  var hasVacuum = false
+  for stmt in statements:
+    let kw = leadingKeyword(stmt)
+    let manual = kw in ["BEGIN", "COMMIT", "END", "ROLLBACK", "SAVEPOINT", "RELEASE"]
+    let isVacuum = kw == "VACUUM"
+    var isReadOnly = false
+    try:
+      isReadOnly = app.state.driver.isReadOnlyStatement(stmt)
+    except DbError as e:
+      app.window.showSqlMessage("SQL error", e.msg, true)
+      app.window.setSqlStatus(e.msg, true)
+      return
+    if manual: hasManual = true
+    if isVacuum: hasVacuum = true
+    if not isReadOnly and not manual and not isVacuum: needsWrite = true
+    plan.add PlannedStatement(stmt: stmt, readOnly: isReadOnly,
+                              manualControl: manual, vacuum: isVacuum)
+
+  var startedHere = false
+  if needsWrite and not hasManual and not hasVacuum and
+     not app.state.driver.inTransaction():
+    try:
+      app.state.driver.beginTransaction()
+      startedHere = true
+    except DbError as e:
+      app.window.showSqlMessage("SQL error", e.msg, true)
+      app.window.setSqlStatus(e.msg, true)
+      return
+
+  var lastRowResult: SqlResult
+  var hasRowResult = false
+  var totalChanges = 0
+  var totalMs = 0.0
+  var executed = 0
+  var wrote = false
+  var didVacuum = false
+  try:
+    for item in plan:
+      let res = app.state.driver.query(item.stmt, @[], SqlRowLimit)
+      inc executed
+      totalMs += res.elapsedMs
+      if res.columns.len > 0:
+        lastRowResult = res
+        hasRowResult = true
+      else:
+        totalChanges += res.changes
+      if not item.readOnly and not item.manualControl and not item.vacuum:
+        wrote = true
+      if item.vacuum: didVacuum = true
+  except DbError as e:
+    var message = "Statement " & $(executed + 1) & ": " & e.msg
+    if startedHere and app.state.driver.inTransaction():
+      try:
+        app.state.driver.rollbackTransaction()
+      except DbError as rollbackError:
+        message.add "\nRollback also failed: " & rollbackError.msg
+    app.window.showSqlMessage("SQL error", message, true)
+    app.window.setSqlStatus("Error", true)
+    app.updateStatus()
+    return
+
+  if not hasRowResult:
+    lastRowResult = SqlResult(columns: @[], rows: @[], elapsedMs: totalMs,
+                              changes: totalChanges)
+  let prefix = $executed & (if executed == 1: " statement · " else: " statements · ")
+  app.presentSqlResult(lastRowResult, prefix, "Script completed")
+
+  if wrote or didVacuum or hasManual:
+    if hasManual and not hasRowResult:
+      app.window.showSqlEmpty("Script executed",
+        "The script completed. Results will refresh on the next query.")
+    app.refreshSchema()
+    if didVacuum:
+      app.reloadBrowseWindow()
+  app.updateStatus()
+
+proc cancelSql*(app: TaboraApp) =
+  ## Request cancellation of the currently executing SQLite statement.
+  if app.state.isOpen():
+    app.state.driver.interrupt()
 
 proc createTable(app: TaboraApp) =
   if not app.state.isOpen(): return
@@ -1170,10 +1311,32 @@ proc exportSqlDump*(app: TaboraApp, path: string): bool =
   finally:
     file.close()
 
-proc importCsvText*(app: TaboraApp, csvText, tableName: string): bool =
-  ## Create a new table from CSV text. The first row is the header; every
-  ## column is created with TEXT affinity and rows are inserted with bound
-  ## parameters. Empty fields become empty strings.
+proc csvDbValue(cell: string, kind: CsvColumnType): DbValue =
+  if kind == cctText:
+    return dbText(cell)
+  let trimmed = cell.strip()
+  if trimmed.len == 0:
+    return dbNullValue()
+  case kind
+  of cctInteger:
+    try:
+      return dbInt(int64(parseBiggestInt(trimmed)))
+    except ValueError:
+      return dbText(cell)
+  of cctReal:
+    try:
+      return dbFloat(parseFloat(trimmed))
+    except ValueError:
+      return dbText(cell)
+  of cctText:
+    return dbText(cell)
+
+proc importCsvText*(app: TaboraApp, csvText, tableName: string,
+                    options = CsvImportOptions()): bool =
+  ## Create a new table from CSV text. By default the first row is the header,
+  ## column types are inferred (INTEGER/REAL/TEXT), and rows are inserted with
+  ## bound parameters. Empty text cells stay empty strings for TEXT columns and
+  ## become NULL for inferred numeric columns.
   if not app.state.isOpen():
     app.window.showError("Open a database first.", "Import CSV")
     return false
@@ -1201,25 +1364,44 @@ proc importCsvText*(app: TaboraApp, csvText, tableName: string): bool =
     return false
 
   var columns: seq[string]
-  for raw in rows[0]:
-    let col = raw.strip()
-    if col.len == 0:
-      app.window.showError("CSV header contains an empty column name.", "Import CSV")
-      return false
-    for existing in columns:
-      if existing.toLowerAscii() == col.toLowerAscii():
-        app.window.showError("CSV header contains duplicate column '" & col & "'.", "Import CSV")
+  var dataStart = 1
+  if options.hasHeader:
+    for raw in rows[0]:
+      let col = raw.strip()
+      if col.len == 0:
+        app.window.showError("CSV header contains an empty column name.", "Import CSV")
         return false
-    columns.add col
+      for existing in columns:
+        if existing.toLowerAscii() == col.toLowerAscii():
+          app.window.showError("CSV header contains duplicate column '" & col & "'.", "Import CSV")
+          return false
+      columns.add col
+  else:
+    dataStart = 0
+    var maxColumns = 0
+    for row in rows:
+      if row.len > maxColumns: maxColumns = row.len
+    if maxColumns == 0:
+      app.window.showError("CSV header contains no columns.", "Import CSV")
+      return false
+    for i in 1 .. maxColumns:
+      columns.add "column" & $i
   if columns.len == 0:
     app.window.showError("CSV header contains no columns.", "Import CSV")
     return false
 
+  var types: seq[CsvColumnType]
+  for c in 0 ..< columns.len:
+    if options.inferTypes:
+      types.add inferCsvColumnType(rows, c, dataStart)
+    else:
+      types.add cctText
+
   var defs: seq[string]
   var colNames: seq[string]
   var marks: seq[string]
-  for col in columns:
-    defs.add quoteIdent(col) & " TEXT"
+  for c, col in columns:
+    defs.add quoteIdent(col) & " " & $types[c]
     colNames.add quoteIdent(col)
     marks.add "?"
   let createSql = "CREATE TABLE " & quoteIdent(name) & " (" & defs.join(", ") & ")"
@@ -1229,11 +1411,11 @@ proc importCsvText*(app: TaboraApp, csvText, tableName: string): bool =
   var inserted = false
   let importAction = proc() =
     discard app.state.driver.execute(createSql)
-    for i in 1 ..< rows.len:
+    for i in dataStart ..< rows.len:
       var values: seq[DbValue]
       for c in 0 ..< columns.len:
         let cell = if c < rows[i].len: rows[i][c] else: ""
-        values.add dbText(cell)
+        values.add csvDbValue(cell, types[c])
       discard app.state.driver.execute(insertSql, values)
   let afterImport = proc() =
     inserted = true
@@ -1307,12 +1489,29 @@ proc chooseImportCsv(app: TaboraApp) =
         return
       let base = extractFilename(paths[0]).changeFileExt("")
       discard showFormDialog("Import CSV",
-        "Create a new table from this CSV file. The first row is treated as the column header; all columns use TEXT affinity and rows are inserted with bound parameters.",
-        @[FormField(label: "New table name", value: base,
-                    hint: "Imports " & paths[0])],
+        "Create a new table from this CSV file. Rows are inserted with bound parameters; types can be inferred as INTEGER, REAL or TEXT.",
+        @[
+          FormField(label: "New table name", value: base,
+                    hint: "Imports " & paths[0]),
+          FormField(label: "First row is header", value: "yes",
+                    hint: "yes or no (headerless files become column1, column2, ...)"),
+          FormField(label: "Infer column types", value: "yes",
+                    hint: "yes or no (no creates TEXT columns)")
+        ],
         proc(values: seq[string]) =
           let name = if values.len > 0: values[0].strip() else: ""
-          if app.importCsvText(text, name):
+          let headerText = if values.len > 1: values[1].strip().toLowerAscii() else: "yes"
+          let inferText = if values.len > 2: values[2].strip().toLowerAscii() else: "yes"
+          if headerText notin ["yes", "no", "true", "false", "1", "0"]:
+            app.window.showError("First row is header must be yes or no.", "Import CSV")
+            return
+          if inferText notin ["yes", "no", "true", "false", "1", "0"]:
+            app.window.showError("Infer column types must be yes or no.", "Import CSV")
+            return
+          let options = CsvImportOptions(
+            hasHeader: headerText in ["yes", "true", "1"],
+            inferTypes: inferText in ["yes", "true", "1"])
+          if app.importCsvText(text, name, options):
             app.window.showInfo("Imported rows into '" & name & "'.", "Import CSV")))
 
 proc chooseImportSql(app: TaboraApp) =
@@ -1382,11 +1581,12 @@ proc preferences(app: TaboraApp) =
 
 proc documentation(app: TaboraApp) =
   showHelpDialog("Tabora Documentation", @[
-    ("Opening databases", "File > Open Database, or Ctrl+O. Use New Database for a new SQLite file. The sidebar and structure tab update from the real schema."),
+    ("Opening databases", "File > Open Database, Open Database Read-Only, or Ctrl+O. Use New Database for a new SQLite file. Read-only connections show their state in the status bar and disable grid/schema writes. URI filenames and busy/query timeouts are available through the driver/app open options."),
     ("Browsing", "Select a table or view in the sidebar. Browse Data loads 200 rows per page; scrolling near the end appends the next page while Prev/Next still move between pages. Filtering resets the loaded window. Insert, Edit Cell and Delete work when the table has a usable row key."),
     ("Editing model", "Writes stay inside one SQLite transaction. Save Changes commits them; Revert Changes rolls them back. The status bar shows whether changes are uncommitted."),
-    ("Execute SQL", "One statement at a time. Ctrl+Enter runs the editor. SELECT results are capped at 2,000 rows. Mutating statements join the same uncommitted transaction."),
-    ("Limits", "Views and WITHOUT ROWID tables with composite keys are read-only in the grid. BLOBs are shown but not edited. NimUI provides no SQL syntax highlighting and no native OS menu bar.")
+    ("Execute SQL", "Ctrl+Enter runs the selection or statement at the caret; Ctrl+Shift+Enter / Execute All runs every statement as a script with per-statement classification. Keywords, strings, comments, numbers, parameters and operators are syntax-highlighted. SELECT results are capped at 2,000 rows. Mutating statements join the same uncommitted transaction."),
+    ("Import/export", "CSV import can treat the first row as a header or generate column1..N names, infer INTEGER/REAL/TEXT column types, and imports inside the current transaction. SQL dump export/import covers tables, views, indexes, triggers and data."),
+    ("Limits", "Views and WITHOUT ROWID tables with composite keys are read-only in the grid. BLOBs are shown but not edited. Query timeouts interrupt runaway statements; explicit transaction-control statements in a script are honored as written. NimUI provides no native OS menu bar.")
   ])
 
 proc about(app: TaboraApp) =
@@ -1460,6 +1660,7 @@ proc newTaboraApp*(quitHook: proc(): void = nil): TaboraApp =
 
   var actions = WindowActions()
   actions.onOpenDatabase = proc() = self.chooseOpen()
+  actions.onOpenReadOnlyDatabase = proc() = self.chooseOpenReadOnly()
   actions.onNewDatabase = proc() = self.chooseNew()
   actions.onOpenRecent = proc(path: string) = self.chooseRecent(path)
   actions.onClearRecent = proc() = self.clearRecent()
@@ -1472,6 +1673,7 @@ proc newTaboraApp*(quitHook: proc(): void = nil): TaboraApp =
   actions.onCreateIndex = proc() = self.createIndex()
   actions.onExecuteSql = proc() = self.window.switchToSql()
   actions.onRunSql = proc() = self.executeSql()
+  actions.onRunSqlScript = proc() = self.executeSqlScript()
   actions.onCompact = proc() = self.compactDatabase()
   actions.onIntegrityCheck = proc() = self.integrityCheck()
   actions.onPreferences = proc() = self.preferences()

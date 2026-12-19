@@ -9,12 +9,18 @@ database tree, tabbed workspace, dense data grid and a status bar.
 
 ## Current status
 
-- **SQLite**: implemented and tested. Open/create, schema inspection, paged
-  browsing, filtering, insert/update/delete, SQL execution, transactions,
-  save/revert, integrity check and vacuum. Also CSV/SQL dump import and export,
-  schema object editing (rename tables, edit/drop views, indexes and triggers),
-  SQL history with current-statement execution, line-number gutter, sidebar/grid
-  context menus and keyboard shortcut parity with the menus.
+- **SQLite**: implemented and tested. Open/create (including read-only, URI
+  filenames and configurable busy/query timeouts), schema inspection (tables,
+  views, indexes, triggers, columns, generated/hidden columns, strict tables,
+  CHECK constraints, collations, expression indexes and foreign keys), paged
+  browsing, filtering, insert/update/delete, single-statement and script SQL
+  execution, transactions, save/revert, integrity check and vacuum. Also CSV
+  import with inferred types/headerless option, SQL dump import/export, schema
+  object editing (rename tables, edit/drop views, indexes and triggers), SQL
+  history with current-statement execution, syntax highlighting, line-number
+  gutter, sidebar/grid context menus and keyboard shortcut parity with the
+  menus. Prepared statements are cached with schema-change invalidation and
+  runaway queries can be interrupted by timeout.
 - **libSQL, DuckDB, Turso**: planned, **not implemented and not claimed**.
   See `ROADMAP.md`. Each will be a separate driver and must pass the same
   real-database test gates before it is called supported.
@@ -76,15 +82,21 @@ application code itself is platform-neutral.
 scripts/run_all.sh
 ```
 
-- `tests/db_test.nim` — real SQLite file: schema, parameters, paging, CRUD,
-  transactions, error paths, query caps and reopening.
+- `tests/db_test.nim` — real SQLite file: schema metadata, parameters, paging,
+  CRUD, transactions, error paths, query caps, prepared-statement cache,
+  read-only/URI/busy-timeout opens, query timeout interruption and reopening.
 - `tests/recent_test.nim` — recent databases and SQL history stored as JSON,
   ordering, deduplication, caps, stale-entry pruning and clearing.
 - `tests/sql_text_test.nim` — SQL splitting and statement-at-caret, including
   comments, quoted semicolons and trigger bodies with `CASE ... END`.
+- `tests/sql_highlight_test.nim` — SQL tokenizer spans for keywords, strings,
+  comments, numbers, parameters, operators and quoted identifiers.
+- `tests/sql_script_test.nim` — Execute All multi-statement scripts, per-statement
+  classification, rollback atomicity, explicit transactions and read-only mode.
 - `tests/import_export_test.nim` — CSV and SQL dump export/import round trip
   through the real application and SQLite, including transaction semantics,
-  multi-chunk tables, foreign-key ordering and ignored transaction commands.
+  multi-chunk tables, foreign-key ordering and ignored transaction commands,
+  plus CSV type inference and headerless imports.
 - `tests/schema_ui_test.nim` — rename/edit/drop of tables, views, indexes and
   triggers, savepoint rollback on error, revert and clipboard copy.
 - `tests/app_integration_test.nim` — opens the real sample database through the
@@ -148,13 +160,18 @@ Rules kept by the code:
 
 ## Shortcuts, context menus and editing
 
-- `Ctrl+O` / `Ctrl+N` open or create a database; `Ctrl+S` saves, `Ctrl+R`
-  reverts, `Ctrl+W` closes and `Ctrl+Q` exits. `F5` refreshes.
+- `Ctrl+O` / `Ctrl+N` open or create a database; `File > Open Database
+  Read-Only...` opens without write access; `Ctrl+S` saves, `Ctrl+R` reverts,
+  `Ctrl+W` closes and `Ctrl+Q` exits. `F5` refreshes.
 - `Ctrl+1` / `Ctrl+2` / `Ctrl+3` switch between Database Structure, Browse Data
   and Execute SQL.
 - In Execute SQL, `Ctrl+Enter` runs the selected text if there is a selection,
-  otherwise the single statement containing the cursor. The `History` button
-  opens the last 20 distinct statements (persisted in the config directory).
+  otherwise the single statement containing the cursor. `Ctrl+Shift+Enter` or
+  `Execute All` runs every statement in the selection/editor as a script, with
+  per-statement classification before execution. SQL keywords, strings,
+  comments, numbers, parameters and operators are syntax-highlighted as you
+  type. The `History` button opens the last 20 distinct statements (persisted
+  in the config directory).
 - Right-click a sidebar table/view/index/trigger for Browse, Copy Name,
   Copy CREATE SQL, Edit/Rename and Drop. Schema edits are applied inside a
   savepoint and remain part of the current transaction until Save/Revert.
@@ -200,7 +217,10 @@ DPI requires restarting the application.
 
 - In-window menu bar, not an OS-native menu bar. NimUI 0.1 exposes no native
   menu hook, so this remains a documented framework limitation.
-- No SQL syntax highlighting.
+- No SQL syntax highlighting in `textarea` upstream. Tabora carries a local
+  `patches/nimui-text-colors.patch` that adds per-span text colors to the
+  native editor; the SQL editor colors keywords, strings, comments, numbers,
+  parameters and operators as you type.
 - No cell-editing widget in `tableview`; Tabora uses explicit edit dialogs.
 - No column resizing or column reordering APIs in `header`/`tableview`;
   columns use computed starting widths.
