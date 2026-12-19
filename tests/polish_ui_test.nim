@@ -169,6 +169,9 @@ doAssert popupItem("ctxBrowse") != nil
 doAssert popupItem("ctxCopyName") != nil
 doAssert popupItem("ctxCopySql") != nil
 doAssert popupItem("ctxRenameTable") != nil
+doAssert popupItem("ctxAddColumn") != nil
+doAssert popupItem("ctxRenameColumn") != nil
+doAssert popupItem("ctxDropColumn") != nil
 doAssert popupItem("ctxDrop").text.startsWith("Drop Table")
 doAssert findComponent[MenuItem](popupMenu(), "ctxEditSql") == nil
 setClipboard("")

@@ -46,7 +46,8 @@ Exit gate: a minimal native window runs and the actual framework surface is docu
 - [x] Explicit C API bindings, errors surfaced as `DbError`.
 - [x] Open existing file and create a new database.
 - [x] Schema inspection: tables, views, indexes, triggers, columns, PK, NOT NULL, defaults, FKs,
-      generated/hidden columns, STRICT tables, CHECK constraints, collations, expression-index terms.
+      generated/hidden columns, STRICT tables, CHECK constraints, collations, expression-index terms;
+      Structure grid displays collations, flags, table options and CHECK expressions.
 - [x] Open options: read-only, URI filenames, configurable busy and query timeouts; query interrupt
       and progress-handler timeout; prepared-statement cache cleared on schema changes.
 - [x] Parameterized `SELECT` / `INSERT` / `UPDATE` / `DELETE`.
@@ -65,11 +66,13 @@ Exit gate: a minimal native window runs and the actual framework surface is docu
 - [x] Browse grid populated from the real table, including row numbers.
 - [x] Page controls, filter, refresh.
 - [x] Insert row form, edit cell dialog, delete selected row.
-- [x] SQL editor + Execute/Execute All actions + result grid + timing + error display.
+- [x] SQL editor + Execute/Execute All actions + result grid + timing + error display; interactive
+      execution runs on a worker thread with a cancellable progress dialog.
+- [x] Browse Data per-column filter selector and ASC/DESC sort selector.
 - [x] Open database read-only menu action; read-only status and write-action guards.
 - [x] Save / Revert toolbar and menu states.
 - [x] Recent databases.
-- [x] Preferences (rows per page).
+- [x] Preferences (rows per page, busy/query timeouts, default read-only opening).
 - [x] About / Documentation dialogs.
 
 ### 1.4 Verification [~]
@@ -179,14 +182,19 @@ using the supported client.
       Clear. Covered by `tests/sql_text_test.nim`, `tests/recent_test.nim` and `tests/polish_ui_test.nim`.
 - [x] Import/export (CSV/SQL dump).
       File menu actions for CSV import, SQL import, table CSV export and database SQL dump.
-      CSV import supports header/headerless files and optional type inference (INTEGER/REAL/TEXT).
+      CSV import supports delimiter/encoding/column mapping, preview, header/headerless and
+      optional type inference; CSV/SQL imports stream chunks from disk. CSV export supports
+      table/delimiter/header/encoding; SQL dump supports schema/data/selective tables.
+      Large operations run in chunked UI slices with a progress dialog and Cancel; cancelled
+      imports roll back and exports discard their temporary file before atomic rename.
       Exports include schema + data (tables, indexes, views, triggers); all tables are created
       before data is inserted, foreign-key checks are deferred during import, and imports respect
-      the current transaction. Covered by `tests/import_export_test.nim`.
-- [x] Trigger/editor dialogs, index editor, schema editing.
-      Tools > Create Trigger..., unique/regular index creation, edit view/index/trigger SQL via
-      drop+recreate inside a write savepoint, rename table, drop with confirmation, and
-      Copy CREATE SQL. Covered by `tests/schema_ui_test.nim`.
+      the current transaction. Covered by `tests/import_export_test.nim`,
+      `tests/import_export_gui_test.nim` and `tests/streaming_test.nim`.
+- [x] Trigger/editor dialogs, index editor, schema editing and column editing.
+      Tools > Create Trigger..., Add/Rename/Drop Column, unique/regular index creation,
+      edit view/index/trigger SQL via drop+recreate inside a write savepoint, rename table,
+      drop with confirmation, and Copy CREATE SQL. Covered by `tests/schema_ui_test.nim`.
 - [x] Memory/density checks on 100k+ row tables.
       `tests/large_table_test.nim` builds a 100,000-row table and checks paged access and UI
       loading with bounded RSS. Measured on macOS arm64 (release): insert ~95 ms; first/last page

@@ -1,0 +1,24 @@
+diff --git a/src/ui/backend/dialog_base.nim b/src/ui/backend/dialog_base.nim
+index fb30e1a..8078a88 100644
+--- a/src/ui/backend/dialog_base.nim
++++ b/src/ui/backend/dialog_base.nim
+@@ -237,8 +237,10 @@ proc showDialog*(self: DialogBase, modal: bool = true) =
+   if self.centerDialog: self.centerDialogComponent()
+   let selfRef = self
+   callLater(proc() =
++    if selfRef.isDisposed: return
+     if selfRef.centerDialog: selfRef.centerDialogComponent()
+     callLater(proc() =
++      if selfRef.isDisposed: return
+       if selfRef.centerDialog: selfRef.centerDialogComponent()
+       selfRef.forcedLeft = none(float)
+       selfRef.forcedTop = none(float)
+@@ -263,7 +265,7 @@ proc hideDialog*(self: DialogBase, button: DialogButton) =
+   self.selectedButton = button
+   let selfRef = self
+   proc finish(valid: bool) =
+-    if not valid: return
++    if not valid or selfRef.isDisposed: return
+     let ev = newDialogEvent("dialogClosed", selfRef.selectedButton)
+     selfRef.dispatch(ev)
+     if ev.canceled: return

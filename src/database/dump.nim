@@ -4,6 +4,16 @@
 import std/strutils
 import ./types
 
+type
+  SqlDumpMode* = enum
+    sdmSchemaAndData
+    sdmSchemaOnly
+    sdmDataOnly
+
+  SqlExportOptions* = object
+    mode*: SqlDumpMode
+    tables*: seq[string]  ## empty = all user tables
+
 proc sqlStringLiteral*(value: string): string =
   ## Single-quoted SQLite text literal. Embedded quotes are doubled.
   result = "'"

@@ -10,6 +10,8 @@ const
   MaxRecent = 10
   MaxSqlHistory = 20
   DefaultPageSize = 200
+  DefaultBusyTimeoutMs = 5000
+  DefaultQueryTimeoutMs = 30000
   ConfigDirName = "tabora"
   RecentFileName = "recent_files.json"
   LegacyRecentFileName = "recent.txt"
@@ -36,6 +38,9 @@ type
   Settings* = object
     recentFiles*: RecentFilesState
     pageSize*: int
+    busyTimeoutMs*: int
+    queryTimeoutMs*: int
+    openReadOnly*: bool
     sqlHistory*: seq[string]
     error*: string
 
@@ -127,8 +132,11 @@ proc loadRecent(error: var string): RecentFilesState =
     result.recentFileBookmarks.add bookmark
   stopAccessingAllSecurityScopedResources()
 
-proc loadPageSize(error: var string): int =
-  result = DefaultPageSize
+proc loadPreferences(settings: var Settings, error: var string) =
+  settings.pageSize = DefaultPageSize
+  settings.busyTimeoutMs = DefaultBusyTimeoutMs
+  settings.queryTimeoutMs = DefaultQueryTimeoutMs
+  settings.openReadOnly = false
   let path = prefsPath()
   if not fileExists(path): return
   var content: string
@@ -142,13 +150,33 @@ proc loadPageSize(error: var string): int =
     if eq < 0: continue
     let key = line[0 ..< eq].strip()
     let value = line[eq + 1 .. ^1].strip()
-    if key == "pageSize":
+    case key
+    of "pageSize":
       try:
         let n = parseInt(value)
-        if n >= 25 and n <= 5000: result = n
+        if n >= 25 and n <= 5000: settings.pageSize = n
         else: error = "Preference pageSize is outside 25..5000; using " & $DefaultPageSize
       except ValueError:
         error = "Preference pageSize is not a number; using " & $DefaultPageSize
+    of "busyTimeoutMs":
+      try:
+        let n = parseInt(value)
+        if n >= 0 and n <= 3600000: settings.busyTimeoutMs = n
+        else: error = "Preference busyTimeoutMs is outside 0..3600000; using " & $DefaultBusyTimeoutMs
+      except ValueError:
+        error = "Preference busyTimeoutMs is not a number; using " & $DefaultBusyTimeoutMs
+    of "queryTimeoutMs":
+      try:
+        let n = parseInt(value)
+        if n >= 0 and n <= 3600000: settings.queryTimeoutMs = n
+        else: error = "Preference queryTimeoutMs is outside 0..3600000; using " & $DefaultQueryTimeoutMs
+      except ValueError:
+        error = "Preference queryTimeoutMs is not a number; using " & $DefaultQueryTimeoutMs
+    of "openReadOnly":
+      let lower = value.toLowerAscii()
+      if lower in ["true", "yes", "1", "on"]: settings.openReadOnly = true
+      elif lower in ["false", "no", "0", "off"]: settings.openReadOnly = false
+      else: error = "Preference openReadOnly must be true or false; using false"
 
 proc loadSqlHistory(error: var string): seq[string] =
   let path = sqlHistoryPath()
@@ -276,12 +304,16 @@ proc openRecentFile*(state: RecentFilesState, fileIndex: int,
   OpenRecentFileResult(status: rosSuccess, state: state,
                        path: bookmark.path, message: "")
 
-proc savePageSize(pageSize: int, error: var string): bool =
+proc savePreferences(settings: Settings, error: var string): bool =
   if not ensureDir():
     error = "Could not create the configuration directory: " & configDir()
     return false
   try:
-    writeFile(prefsPath(), "pageSize=" & $pageSize & "\n")
+    writeFile(prefsPath(),
+      "pageSize=" & $settings.pageSize & "\n" &
+      "busyTimeoutMs=" & $settings.busyTimeoutMs & "\n" &
+      "queryTimeoutMs=" & $settings.queryTimeoutMs & "\n" &
+      "openReadOnly=" & (if settings.openReadOnly: "true" else: "false") & "\n")
     true
   except IOError as e:
     error = "Could not save preferences: " & e.msg
@@ -297,7 +329,7 @@ proc recentIndex*(settings: Settings, path: string): int =
   -1
 
 proc loadSettings*(): Settings =
-  result.pageSize = loadPageSize(result.error)
+  loadPreferences(result, result.error)
   result.recentFiles = loadRecent(result.error)
   result.sqlHistory = loadSqlHistory(result.error)
 
@@ -320,13 +352,29 @@ proc openRecent*(settings: var Settings, index: int): OpenRecentFileResult =
   if saveError.len > 0:
     settings.error = saveError
 
-proc setPageSize*(settings: var Settings, pageSize: int): bool =
+proc setPreferences*(settings: var Settings, pageSize, busyTimeoutMs,
+                    queryTimeoutMs: int, openReadOnly: bool): bool =
   if pageSize < 25 or pageSize > 5000:
     settings.error = "Page size must be between 25 and 5000"
     return false
+  if busyTimeoutMs < 0 or busyTimeoutMs > 3600000:
+    settings.error = "Busy timeout must be between 0 and 3600000 ms"
+    return false
+  if queryTimeoutMs < 0 or queryTimeoutMs > 3600000:
+    settings.error = "Query timeout must be between 0 and 3600000 ms"
+    return false
+  var updated = settings
+  updated.pageSize = pageSize
+  updated.busyTimeoutMs = busyTimeoutMs
+  updated.queryTimeoutMs = queryTimeoutMs
+  updated.openReadOnly = openReadOnly
   var saveError = ""
-  if not savePageSize(pageSize, saveError):
+  if not savePreferences(updated, saveError):
     settings.error = saveError
     return false
-  settings.pageSize = pageSize
+  settings = updated
   true
+
+proc setPageSize*(settings: var Settings, pageSize: int): bool =
+  settings.setPreferences(pageSize, settings.busyTimeoutMs,
+                          settings.queryTimeoutMs, settings.openReadOnly)

@@ -3,6 +3,9 @@
 import std/[os, strutils]
 import ui/core/[component, screen]
 import ui/components/button
+import ui/containers/dialogs/dialog
+import ui/backend/frame_pump
+import ui/backend/input_impl
 import ui/backend/screen_impl
 import ui/backend/embedded_assets
 import ../src/ui/theme
@@ -37,6 +40,22 @@ app.install()
 app.openDatabase(dbPath)
 app.window.switchToSql()
 settle()
+
+proc activeDialog(): Dialog =
+  let roots = scr.rootComponents
+  for i in countdown(roots.high, 0):
+    if roots[i] of Dialog and not roots[i].hidden: return Dialog(roots[i])
+  nil
+
+proc waitForDialogOrDone(timeoutMs = 2000): bool =
+  var waited = 0
+  while waited < timeoutMs:
+    pumpFrame(float(waited))
+    if activeDialog() != nil or not app.state.driver.isNil:
+      if activeDialog() != nil: return true
+    sleep(5)
+    waited += 5
+  false
 
 let executeAll = findComponent[Button](app.window.rootComponent(), "sqlExecuteAll")
 doAssert executeAll != nil, "Execute All button missing"
@@ -88,6 +107,41 @@ settle()
 doAssert not app.state.driver.inTransaction()
 doAssert app.state.driver.query("SELECT COUNT(*) FROM log WHERE note = 'committed'",
                                 @[], 1).rows[0][0].intVal == 1
+
+# Slow Execute SQL runs off the UI thread with a cancellable progress dialog.
+let cancelDbPath = work / "cancel.db"
+block createCancelDb:
+  let db = newSqliteDriver()
+  db.open(cancelDbPath, createNew = true)
+  db.close()
+discard app.closeDatabase()
+app.openDatabase(cancelDbPath, queryTimeoutMs = 0)
+settle()
+app.window.switchToSql()
+app.window.setSqlText("WITH RECURSIVE cnt(x) AS (VALUES(0) UNION ALL " &
+  "SELECT x + 1 FROM cnt) SELECT count(*) FROM cnt")
+app.executeSqlInteractive()
+doAssert activeDialog() != nil and activeDialog().id == "progressDialog",
+  "slow query should show cancellable progress dialog"
+let cancelBtn = findComponent[Button](activeDialog(), "progressCancel")
+doAssert cancelBtn != nil, "progress dialog should expose Cancel button"
+let cx = cancelBtn.screenLeft() + cancelBtn.width() / 2.0
+let cy = cancelBtn.screenTop() + cancelBtn.height() / 2.0
+handleMouseButton(true, mouseLeft, cx, cy)
+handleMouseButton(false, mouseLeft, cx, cy)
+var waited = 0
+while activeDialog() != nil and waited < 3000:
+  pumpFrame(float(waited))
+  sleep(5)
+  waited += 5
+doAssert waited < 3000, "cancelled query should finish and close progress"
+doAssert activeDialog() == nil, "cancelled query should finish and close progress"
+settle()
+doAssert not app.state.driver.inTransaction()
+app.window.setSqlText("SELECT 7 AS ok")
+app.executeSql()
+settle()
+doAssert app.state.sqlResult.rows[0][0].intVal == 7
 
 # Read-only app mode labels the connection, disables writes and blocks imports.
 discard app.closeDatabase()

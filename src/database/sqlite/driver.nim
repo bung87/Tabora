@@ -623,6 +623,12 @@ method interrupt*(self: SqliteDriver) =
   if not self.db.isNil:
     sqlite3_interrupt(self.db)
 
+method setTimeouts*(self: SqliteDriver, busyTimeoutMs, queryTimeoutMs: int) =
+  if busyTimeoutMs >= 0:
+    self.setBusyTimeout(busyTimeoutMs)
+  if queryTimeoutMs >= 0:
+    self.setQueryTimeout(queryTimeoutMs)
+
 proc preparedCacheHits*(self: SqliteDriver): int = self.cacheHits
 proc preparedCacheSize*(self: SqliteDriver): int = self.cache.len
 
@@ -712,6 +718,8 @@ method readSchema*(self: SqliteDriver): Schema =
     let sql = row[3].textVal
     case kind
     of "table", "view":
+      if kind == "table" and tableList.hasKey(name) and tableList[name].kind == "shadow":
+        continue # FTS/virtual-table shadow storage is not a user table
       var table = TableInfo(name: name, isView: kind == "view", sql: sql)
       if tableList.hasKey(name):
         let meta = tableList[name]

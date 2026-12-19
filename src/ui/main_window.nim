@@ -76,6 +76,8 @@ type
     onBrowseRefresh*: proc()
     onBrowseSearch*: proc()
     onBrowseClear*: proc()
+    onBrowseFilterColumnChanged*: proc()
+    onBrowseSortChanged*: proc()
     onBrowsePrev*: proc()
     onBrowseNext*: proc()
     onBrowseScroll*: proc()
@@ -99,6 +101,7 @@ type
     onExportCsv*: proc()
     onExportSql*: proc()
     onCreateTrigger*: proc()
+    onColumnOperation*: proc(op, table: string)
 
   MainWindow* = ref object
     root*: Component
@@ -122,6 +125,10 @@ type
     browseHost: VBox
     browseTable: DropDown
     browseFilter: TextField
+    browseFilterColumn: DropDown
+    browseSort: DropDown
+    browseFilterColumns: seq[string]
+    browseSortSpecs: seq[(string, bool)]
     browseGrid: TableView
     browsePageLabel: Label
     browseCountLabel: Label
@@ -204,6 +211,9 @@ const MainLayout = """
       <menuitem id="miCompact" text="Compact Database" icon="icons/16/run-build-clean.png"/>
       <menuitem id="miIntegrity" text="Integrity Check" icon="icons/16/dialog-ok-apply.png"/>
       <menuitem id="miCreateTrigger" text="Create Trigger..." icon="icons/16/trigger.png"/>
+      <menuitem id="miAddColumn" text="Add Column..." icon="icons/16/insert-table-row.png"/>
+      <menuitem id="miRenameColumn" text="Rename Column..." icon="icons/16/edit-rename.png"/>
+      <menuitem id="miDropColumn" text="Drop Column..." icon="icons/16/edit-delete.png"/>
       <menuseparator/>
       <menuitem id="miPreferences" text="Preferences..." icon="icons/16/configure.png"/>
     </menu>
@@ -250,13 +260,17 @@ const MainLayout = """
         <vbox id="browsePage" text="Browse Data" icon="icons/16/view-form-table.png" width="100%" height="100%" style="spacing:0;padding:0;">
           <hbox width="100%" styleName="sectionbar">
             <label text="Table:" styleName="form-label" verticalAlign="center"/>
-            <dropdown id="browseTable" width="150" tooltip="Choose a table or view" verticalAlign="center"/>
+            <dropdown id="browseTable" width="130" tooltip="Choose a table or view" verticalAlign="center"/>
             <button id="browseRefresh" icon="icons/16/view-refresh.png" styleName="iconbutton" tooltip="Reload this table" verticalAlign="center"/>
             <verticalrule styleName="status-separator" verticalAlign="center"/>
             <label text="Filter:" styleName="form-label" verticalAlign="center"/>
-            <textfield id="browseFilter" width="150" placeholder="Search all columns" verticalAlign="center"/>
+            <dropdown id="browseFilterColumn" width="105" tooltip="Filter a specific column" verticalAlign="center"/>
+            <textfield id="browseFilter" width="115" placeholder="Contains..." verticalAlign="center"/>
             <button id="browseSearch" icon="icons/16/filter.png" styleName="iconbutton" tooltip="Apply filter" verticalAlign="center"/>
             <button id="browseClear" icon="icons/16/clear_filter.png" styleName="iconbutton" tooltip="Clear filter" verticalAlign="center"/>
+            <verticalrule styleName="status-separator" verticalAlign="center"/>
+            <label text="Sort:" styleName="form-label" verticalAlign="center"/>
+            <dropdown id="browseSort" width="125" tooltip="Sort rows" verticalAlign="center"/>
             <spacer width="100%"/>
             <button id="browseAdd" icon="icons/16/insert-table-row.png" styleName="iconbutton" tooltip="Insert row" verticalAlign="center"/>
             <button id="browseDelete" icon="icons/16/edit-delete.png" styleName="iconbutton" tooltip="Delete selected row" verticalAlign="center"/>
@@ -492,6 +506,19 @@ proc showSidebarContextMenu(w: MainWindow, node: TreeViewNode, x, y: float) =
         icon: "icons/16/edit-rename.png",
         action: proc() =
           if not w.actions.onEditSchema.isNil: w.actions.onEditSchema(kind, name))
+    if kind == "table":
+      items.add PopupItem(id: "ctxAddColumn", text: "Add Column...",
+        icon: "icons/16/insert-table-row.png",
+        action: proc() =
+          if not w.actions.onColumnOperation.isNil: w.actions.onColumnOperation("add", name))
+      items.add PopupItem(id: "ctxRenameColumn", text: "Rename Column...",
+        icon: "icons/16/edit-rename.png",
+        action: proc() =
+          if not w.actions.onColumnOperation.isNil: w.actions.onColumnOperation("rename", name))
+      items.add PopupItem(id: "ctxDropColumn", text: "Drop Column...",
+        icon: "icons/16/edit-delete.png",
+        action: proc() =
+          if not w.actions.onColumnOperation.isNil: w.actions.onColumnOperation("drop", name))
     items.add PopupItem(separator: true)
     items.add PopupItem(id: "ctxDrop", text: (if kind == "view": "Drop View..." else: "Drop Table..."),
       icon: "icons/16/edit-delete.png",
@@ -575,6 +602,8 @@ proc newMainWindow*(actions: WindowActions): MainWindow =
   w.browseHost = require[VBox](w.root, "browseHost")
   w.browseTable = require[DropDown](w.root, "browseTable")
   w.browseFilter = require[TextField](w.root, "browseFilter")
+  w.browseFilterColumn = require[DropDown](w.root, "browseFilterColumn")
+  w.browseSort = require[DropDown](w.root, "browseSort")
   w.browsePageLabel = require[Label](w.root, "browsePageLabel")
   w.browseCountLabel = require[Label](w.root, "browseCountLabel")
   w.browseCellValue = require[TextField](w.root, "browseCellValue")
@@ -606,6 +635,9 @@ proc newMainWindow*(actions: WindowActions): MainWindow =
   w.setDisabled("miCompact", true)
   w.setDisabled("miIntegrity", true)
   w.setDisabled("miCreateTrigger", true)
+  w.setDisabled("miAddColumn", true)
+  w.setDisabled("miRenameColumn", true)
+  w.setDisabled("miDropColumn", true)
   w.setDisabled("miImportCsv", true)
   w.setDisabled("miImportSql", true)
   w.setDisabled("miExportCsv", true)
@@ -624,6 +656,8 @@ proc newMainWindow*(actions: WindowActions): MainWindow =
   w.setDisabled("browseSearch", true)
   w.setDisabled("browseClear", true)
   w.setDisabled("browseCellSetNull", true)
+  w.setDisabled("browseFilterColumn", true)
+  w.setDisabled("browseSort", true)
   w.setDisabled("sqlExecute", true)
   w.setDisabled("sqlExecuteAll", true)
   w.setDisabled("browseTable", true)
@@ -644,6 +678,9 @@ proc newMainWindow*(actions: WindowActions): MainWindow =
   w.onClick("miCompact", proc() = actions.onCompact())
   w.onClick("miIntegrity", proc() = actions.onIntegrityCheck())
   w.onClick("miCreateTrigger", proc() = actions.onCreateTrigger())
+  w.onClick("miAddColumn", proc() = actions.onColumnOperation("add", ""))
+  w.onClick("miRenameColumn", proc() = actions.onColumnOperation("rename", ""))
+  w.onClick("miDropColumn", proc() = actions.onColumnOperation("drop", ""))
   w.onClick("miImportCsv", proc() = actions.onImportCsv())
   w.onClick("miImportSql", proc() = actions.onImportSql())
   w.onClick("miExportCsv", proc() = actions.onExportCsv())
@@ -686,6 +723,13 @@ proc newMainWindow*(actions: WindowActions): MainWindow =
   w.browseFilter.registerEvent(EventKeyDown, proc(e: KeyboardEvent) =
     if e.keyCode == 13 and not w.actions.onBrowseSearch.isNil:
       w.actions.onBrowseSearch())
+
+  w.browseFilterColumn.registerEvent(EventChange, proc(e: UIEvent) =
+    if not w.updatingUi and not w.actions.onBrowseFilterColumnChanged.isNil:
+      w.actions.onBrowseFilterColumnChanged())
+  w.browseSort.registerEvent(EventChange, proc(e: UIEvent) =
+    if not w.updatingUi and not w.actions.onBrowseSortChanged.isNil:
+      w.actions.onBrowseSortChanged())
 
   w.browseCellValue.registerEvent(EventKeyDown, proc(e: KeyboardEvent) =
     if e.keyCode == 13 and not w.actions.onBrowseCellApply.isNil:
@@ -952,7 +996,59 @@ proc setBrowseAvailability*(w: MainWindow, hasTable, editable: bool) =
   w.setDisabled("browseSearch", not hasTable)
   w.setDisabled("browseClear", not hasTable)
   w.setDisabled("browseFilter", not hasTable)
+  w.setDisabled("browseFilterColumn", not hasTable)
+  w.setDisabled("browseSort", not hasTable)
   w.updateBrowseButtons()
+
+proc setBrowseQueryControls*(w: MainWindow, columns: seq[string],
+                             filterColumn, sortColumn: string, sortDesc: bool) =
+  let previous = w.updatingUi
+  w.updatingUi = true
+  try:
+    w.browseFilterColumns = @[""]
+    w.browseFilterColumn.dataSource.clear()
+    discard w.browseFilterColumn.dataSource.add(obj({"text": v("All columns"), "value": v("")}))
+    for col in columns:
+      w.browseFilterColumns.add col
+      discard w.browseFilterColumn.dataSource.add(obj({"text": v(col), "value": v(col)}))
+    var filterIndex = 0
+    for i in 1 ..< w.browseFilterColumns.len:
+      if w.browseFilterColumns[i] == filterColumn: filterIndex = i
+    w.browseFilterColumn.selectedIndex = filterIndex
+    w.browseFilterColumn.text = if filterIndex == 0: "All columns" else: w.browseFilterColumns[filterIndex]
+
+    w.browseSortSpecs = @[("", false)]
+    w.browseSort.dataSource.clear()
+    discard w.browseSort.dataSource.add(obj({"text": v("Default order"), "value": v("")}))
+    for col in columns:
+      w.browseSortSpecs.add (col, false)
+      discard w.browseSort.dataSource.add(obj({"text": v(col & " ASC"), "value": v(col & "|ASC")}))
+      w.browseSortSpecs.add (col, true)
+      discard w.browseSort.dataSource.add(obj({"text": v(col & " DESC"), "value": v(col & "|DESC")}))
+    var sortIndex = 0
+    for i in 1 ..< w.browseSortSpecs.len:
+      if w.browseSortSpecs[i][0] == sortColumn and w.browseSortSpecs[i][1] == sortDesc:
+        sortIndex = i
+        break
+    w.browseSort.selectedIndex = sortIndex
+    w.browseSort.text = if sortIndex == 0: "Default order" else: w.browseSortSpecs[sortIndex][0] &
+      (if sortDesc: " DESC" else: " ASC")
+  finally:
+    w.updatingUi = previous
+
+proc browseFilterColumn*(w: MainWindow): string =
+  if w.browseFilterColumn.isNil: return ""
+  let idx = w.browseFilterColumn.selectedIndex
+  if idx > 0 and idx < w.browseFilterColumns.len:
+    return w.browseFilterColumns[idx]
+  ""
+
+proc browseSortSelection*(w: MainWindow): (string, bool) =
+  if w.browseSort.isNil: return ("", false)
+  let idx = w.browseSort.selectedIndex
+  if idx >= 0 and idx < w.browseSortSpecs.len:
+    return w.browseSortSpecs[idx]
+  ("", false)
 
 proc setStructureGrid*(w: MainWindow, model: GridModel, summary: string) =
   w.structureSummary.text = summary
@@ -1207,15 +1303,19 @@ proc setStatus*(w: MainWindow, dbName, fullPath, connection, tableName,
   w.statusRecords.text = records
   w.statusModified.text = modified
 
-proc setDatabaseActions*(w: MainWindow, open, modified, editable: bool) =
+proc setDatabaseActions*(w: MainWindow, open, modified, editable: bool,
+                         hasTable = true) =
   w.setDisabled("miCloseDb", not open)
   w.setDisabled("miRefresh", not open)
   w.setDisabled("miCompact", not open)
   w.setDisabled("miIntegrity", not open)
   w.setDisabled("miCreateTrigger", not open or not editable)
+  w.setDisabled("miAddColumn", not open or not editable)
+  w.setDisabled("miRenameColumn", not open or not editable)
+  w.setDisabled("miDropColumn", not open or not editable)
   w.setDisabled("miImportCsv", not open or not editable)
   w.setDisabled("miImportSql", not open or not editable)
-  w.setDisabled("miExportCsv", not open)
+  w.setDisabled("miExportCsv", not open or not hasTable)
   w.setDisabled("miExportSql", not open)
   w.setDisabled("tbSave", not modified)
   w.setDisabled("tbRevert", not modified)

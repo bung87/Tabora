@@ -15,12 +15,19 @@ database tree, tabbed workspace, dense data grid and a status bar.
   CHECK constraints, collations, expression indexes and foreign keys), paged
   browsing, filtering, insert/update/delete, single-statement and script SQL
   execution, transactions, save/revert, integrity check and vacuum. Also CSV
-  import with inferred types/headerless option, SQL dump import/export, schema
-  object editing (rename tables, edit/drop views, indexes and triggers), SQL
-  history with current-statement execution, syntax highlighting, line-number
-  gutter, sidebar/grid context menus and keyboard shortcut parity with the
-  menus. Prepared statements are cached with schema-change invalidation and
-  runaway queries can be interrupted by timeout.
+  import (delimiter/encoding/column mapping, type inference, preview and
+  headerless support) and SQL import/export (schema/data/selective tables),
+  schema object and column editing (add/rename/drop column; rename tables,
+  edit/drop views, indexes and triggers), per-column filtering and sorting,
+  SQL history with current-statement execution, syntax highlighting,
+  line-number gutter, sidebar/grid context menus and keyboard shortcut parity
+  with the menus. Structure details show collations, generated/hidden flags,
+  STRICT/VIRTUAL/WITHOUT ROWID metadata and CHECK expressions. Prepared
+  statements are cached with schema-change invalidation; busy/query timeouts
+  and default read-only opening are persisted in Preferences. Interactive
+  Execute SQL runs on a worker with a cancellable progress dialog. CSV/SQL
+  file imports stream in chunks and exports use progress dialogs with atomic
+  temporary-file finalization.
 - **libSQL, DuckDB, Turso**: planned, **not implemented and not claimed**.
   See `ROADMAP.md`. Each will be a separate driver and must pass the same
   real-database test gates before it is called supported.
@@ -84,19 +91,25 @@ scripts/run_all.sh
 
 - `tests/db_test.nim` — real SQLite file: schema metadata, parameters, paging,
   CRUD, transactions, error paths, query caps, prepared-statement cache,
-  read-only/URI/busy-timeout opens, query timeout interruption and reopening.
+  read-only/URI/busy-timeout opens, query timeout and cross-thread interrupt,
+  and reopening.
 - `tests/recent_test.nim` — recent databases and SQL history stored as JSON,
   ordering, deduplication, caps, stale-entry pruning and clearing.
 - `tests/sql_text_test.nim` — SQL splitting and statement-at-caret, including
   comments, quoted semicolons and trigger bodies with `CASE ... END`.
 - `tests/sql_highlight_test.nim` — SQL tokenizer spans for keywords, strings,
   comments, numbers, parameters, operators and quoted identifiers.
+- `tests/streaming_test.nim` — chunk-boundary tests for the streaming CSV parser
+  and SQL script splitter, encoding conversion and CSV column mapping.
 - `tests/sql_script_test.nim` — Execute All multi-statement scripts, per-statement
   classification, rollback atomicity, explicit transactions and read-only mode.
 - `tests/import_export_test.nim` — CSV and SQL dump export/import round trip
   through the real application and SQLite, including transaction semantics,
   multi-chunk tables, foreign-key ordering and ignored transaction commands,
   plus CSV type inference and headerless imports.
+- `tests/import_export_gui_test.nim` — native file-dialog hooks, import forms,
+  export menu enablement, cancellation, CSV/SQL GUI import/export flows and
+  chunked progress/cancel for large operations.
 - `tests/schema_ui_test.nim` — rename/edit/drop of tables, views, indexes and
   triggers, savepoint rollback on error, revert and clipboard copy.
 - `tests/app_integration_test.nim` — opens the real sample database through the
@@ -170,16 +183,26 @@ Rules kept by the code:
   `Execute All` runs every statement in the selection/editor as a script, with
   per-statement classification before execution. SQL keywords, strings,
   comments, numbers, parameters and operators are syntax-highlighted as you
-  type. The `History` button opens the last 20 distinct statements (persisted
-  in the config directory).
-- Right-click a sidebar table/view/index/trigger for Browse, Copy Name,
-  Copy CREATE SQL, Edit/Rename and Drop. Schema edits are applied inside a
-  savepoint and remain part of the current transaction until Save/Revert.
+  type. Long-running interactive statements run on a worker thread and show a
+  progress dialog whose Cancel button calls `sqlite3_interrupt`. The `History`
+  button opens the last 20 distinct statements (persisted in the config
+  directory).
+- Browse data has a per-column filter selector, sort selector (ASC/DESC) and
+  free-text filter. Right-click a sidebar table/view/index/trigger for Browse,
+  Copy Name, Copy CREATE SQL, Edit/Rename, Add/Rename/Drop Column (tables) and
+  Drop. Schema edits are applied inside a savepoint and remain part of the
+  current transaction until Save/Revert.
 - Right-click a browse grid cell for Edit Cell, Set NULL, Insert/Delete Row and
   Copy Cell; destructive/unavailable actions are disabled on read-only views.
 - `File > Import CSV...`, `Import SQL...`, `Export Table as CSV...` and
   `Export Database as SQL...` operate on the open database through the normal
-  transaction model.
+  transaction model. CSV import shows a preview and supports delimiter,
+  encoding, header/type inference and column mapping; CSV export supports table
+  selection, delimiter, header and encoding; SQL export supports
+  schema/data/selective-table modes. CSV/SQL imports stream chunks from disk,
+  and all large operations run in UI slices with a progress dialog and Cancel;
+  cancelled imports roll back their savepoint and exports remove their
+  temporary output.
 
 ## HiDPI on macOS/Retina
 

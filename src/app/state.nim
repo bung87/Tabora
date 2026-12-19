@@ -16,6 +16,9 @@ type
     browseLoadedThrough*: int    ## last page held in browse.rows (inclusive)
     browse*: BrowsePage
     browseFilter*: string
+    browseFilterColumn*: string
+    browseSortColumn*: string
+    browseSortDesc*: bool
     sqlResult*: SqlResult
     sqlHasResult*: bool
     lastError*: string

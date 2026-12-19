@@ -9,11 +9,13 @@ import ui/backend/screen_impl
 import ui/backend/embedded_assets
 import ui/backend/text_input_hooks
 import ui/components/[text_area]
+import ui/containers/table_view
 import ui/components/text_field as uiTextField
 import ui/containers/dialogs/[dialog, dialog_button]
 import ../src/ui/theme
 import ../src/app/application
 import ../src/app/state
+import ../src/ui/main_window
 import ../src/database/[driver, types]
 import ../src/database/sqlite/driver
 
@@ -36,6 +38,8 @@ block createDb:
   discard db.execute("CREATE INDEX idx_notes_body ON notes(body)")
   discard db.execute("CREATE TRIGGER trg_notes_after AFTER INSERT ON notes BEGIN " &
                      "UPDATE notes SET body = upper(body) WHERE id = NEW.id; END")
+  discard db.execute("CREATE TABLE strict_notes (id INTEGER PRIMARY KEY, " &
+                     "title TEXT COLLATE NOCASE CHECK(length(title) > 0)) STRICT")
   db.close()
 
 applyTaboraTheme()
@@ -184,6 +188,54 @@ doAssert not hasTrigger("trg_notes_after")
 app.window.actions.onRevertChanges()
 yesDialog()
 doAssert hasTrigger("trg_notes_after")
+
+# Column editor: direct APIs and the Add Column dialog.
+doAssert app.addColumn("notes_renamed", "extra", "TEXT")
+app.saveChanges()
+var hasExtra = false
+for col in app.state.schema.schemaTable("notes_renamed").columns:
+  if col.name == "extra": hasExtra = true
+doAssert hasExtra
+doAssert app.renameColumn("notes_renamed", "extra", "renamed_extra")
+app.saveChanges()
+var hasRenamedExtra = false
+for col in app.state.schema.schemaTable("notes_renamed").columns:
+  if col.name == "renamed_extra": hasRenamedExtra = true
+doAssert hasRenamedExtra
+app.window.actions.onColumnOperation("add", "notes_renamed")
+formField(1).text = "via_dialog"
+formField(2).text = "INTEGER"
+formField(3).text = "no"
+formField(4).text = "7"
+okDialog()
+app.saveChanges()
+var hasDialogCol = false
+for col in app.state.schema.schemaTable("notes_renamed").columns:
+  if col.name == "via_dialog" and col.declaredType == "INTEGER": hasDialogCol = true
+doAssert hasDialogCol
+doAssert app.dropColumn("notes_renamed", "via_dialog")
+app.saveChanges()
+for col in app.state.schema.schemaTable("notes_renamed").columns:
+  doAssert col.name != "via_dialog"
+doAssert app.dropColumn("notes_renamed", "renamed_extra")
+app.saveChanges()
+
+# Structure grid exposes metadata columns and STRICT/CHECK table metadata.
+app.window.switchToStructure()
+app.refreshSchema()
+settle()
+let structureGrid = findComponent[TableView](app.window.rootComponent(), "structureGrid")
+doAssert structureGrid != nil
+var structureCols: seq[string]
+for child in structureGrid.header.childComponents:
+  if child.id.len > 0: structureCols.add child.id
+doAssert "collation" in structureCols, $structureCols
+doAssert "flags" in structureCols, $structureCols
+doAssert "checks" in structureCols, $structureCols
+let strictInfo = app.state.schema.schemaTable("strict_notes")
+doAssert strictInfo.strict
+doAssert strictInfo.checks.len == 1
+doAssert strictInfo.columns[1].collation.toUpperAscii() == "NOCASE"
 
 discard app.closeDatabase()
 removeDir(work)

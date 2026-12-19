@@ -11,6 +11,7 @@ import ../src/ui/theme
 import ../src/app/application
 import ../src/app/state
 import ../src/database/[driver, types, csv]
+from ../src/database/dump import SqlExportOptions, sdmSchemaOnly, sdmDataOnly
 import ../src/database/sqlite/driver
 
 const Root = currentSourcePath().parentDir().parentDir()
@@ -46,8 +47,11 @@ block createSource:
   # foreign keys are enforced; import must defer FK checks until commit.
   discard db.execute("CREATE TABLE child (id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES parent(id))")
   discard db.execute("CREATE TABLE parent (id INTEGER PRIMARY KEY, name TEXT)")
+  discard db.execute("CREATE TABLE gen_items (id INTEGER PRIMARY KEY, base INTEGER, " &
+                     "doubled INTEGER GENERATED ALWAYS AS (base * 2) STORED)")
   discard db.execute("INSERT INTO parent (id, name) VALUES (7, 'p')")
   discard db.execute("INSERT INTO child (id, parent_id) VALUES (1, 7)")
+  discard db.execute("INSERT INTO gen_items (base) VALUES (5)")
   # More than one 1000-row export chunk to exercise paged dumping.
   discard db.execute("CREATE TABLE bulk (id INTEGER PRIMARY KEY, value TEXT)")
   discard db.execute("BEGIN")
@@ -125,6 +129,57 @@ doAssert typedRows.rows[0][2].textVal == "alpha"
 doAssert typedRows.rows[1][1].kind == dbNull, "empty numeric cell imports as NULL"
 doAssert typedRows.rows[1][2].textVal == "beta"
 
+# CSV options: custom delimiter, encoding and column mapping.
+let mappedImport = app.importCsvText(
+  "orig;age;skip;note\n" &
+  "Ann;30;x;hello\n", "mapped_csv",
+  CsvImportOptions(hasHeader: true, inferTypes: true, delimiter: ';',
+                   encoding: "utf-8", mapping: "name,age:INTEGER,,notes"))
+doAssert mappedImport
+app.saveChanges()
+let mappedTable = app.state.schema.schemaTable("mapped_csv")
+doAssert mappedTable.columns.len == 3
+doAssert mappedTable.columns[0].name == "name"
+doAssert mappedTable.columns[1].name == "age"
+doAssert mappedTable.columns[1].declaredType == "INTEGER"
+doAssert mappedTable.columns[2].name == "notes"
+let mappedRows = app.state.driver.query(
+  "SELECT name, age, notes FROM mapped_csv", @[], 10)
+doAssert mappedRows.rows.len == 1
+doAssert mappedRows.rows[0][0].textVal == "Ann"
+doAssert mappedRows.rows[0][1].intVal == 30
+doAssert mappedRows.rows[0][2].textVal == "hello"
+
+let latinImported = app.importCsvText("name\ncaf\xE9\n", "latin_csv",
+  CsvImportOptions(encoding: "latin-1"))
+doAssert latinImported
+app.saveChanges()
+let latinRow = app.state.driver.query("SELECT name FROM latin_csv", @[], 10)
+doAssert latinRow.rows[0][0].textVal == "café"
+let optCsvPath = work / "optimized.csv"
+doAssert app.exportCsv(optCsvPath,
+  CsvExportOptions(delimiter: ';', includeHeader: false, encoding: "latin-1"),
+  "latin_csv")
+doAssert readFile(optCsvPath) == "caf\xE9\n"
+
+# SQL dump options: schema-only, data-only and selective tables.
+let schemaOnlyPath = work / "schema_only.sql"
+doAssert app.exportSqlDump(schemaOnlyPath, SqlExportOptions(mode: sdmSchemaOnly))
+let schemaOnly = readFile(schemaOnlyPath)
+doAssert schemaOnly.contains("CREATE TABLE items")
+doAssert not schemaOnly.contains("INSERT INTO \"items\"")
+let dataOnlyPath = work / "data_only.sql"
+doAssert app.exportSqlDump(dataOnlyPath, SqlExportOptions(mode: sdmDataOnly))
+let dataOnly = readFile(dataOnlyPath)
+doAssert dataOnly.contains("INSERT INTO \"items\"")
+doAssert not dataOnly.contains("CREATE TABLE items")
+let selectedPath = work / "selected.sql"
+doAssert app.exportSqlDump(selectedPath, SqlExportOptions(tables: @["items"]))
+let selectedDump = readFile(selectedPath)
+doAssert selectedDump.contains("CREATE TABLE items")
+doAssert not selectedDump.contains("CREATE TABLE bulk")
+doAssert not selectedDump.contains("INSERT INTO \"bulk\"")
+
 # Duplicate table names are rejected explicitly.
 doAssert not app.importCsvText("a,b\n1,2\n", "IMPORTED_CSV")
 dismissDialog()
@@ -135,18 +190,19 @@ doAssert "bad_csv" notin app.state.tableNames()
 
 # SQL dump includes schema objects and data; import replays it into a new DB.
 doAssert app.exportSqlDump(dumpPath)
-let dump = readFile(dumpPath)
-doAssert dump.contains("CREATE TABLE items")
-doAssert dump.contains("CREATE VIEW item_names")
-doAssert dump.contains("CREATE INDEX idx_items_name")
-doAssert dump.contains("CREATE TRIGGER trg_items")
-doAssert dump.contains("INSERT INTO \"items\"")
-doAssert dump.contains("has, comma")
-doAssert dump.contains("''") or dump.contains("\"\"") or dump.contains("say")
+let dumpText = readFile(dumpPath)
+doAssert dumpText.contains("CREATE TABLE items")
+doAssert dumpText.contains("CREATE VIEW item_names")
+doAssert dumpText.contains("CREATE INDEX idx_items_name")
+doAssert dumpText.contains("CREATE TRIGGER trg_items")
+doAssert dumpText.contains("INSERT INTO \"items\"")
+doAssert dumpText.contains("INSERT INTO \"gen_items\" (\"id\", \"base\")"), "generated columns are skipped in INSERTs"
+doAssert dumpText.contains("has, comma")
+doAssert dumpText.contains("''") or dumpText.contains("\"\"") or dumpText.contains("say")
 
 doAssert app.closeDatabase()
 app.openDatabase(restoredPath)
-doAssert app.importSqlText(dump)
+doAssert app.importSqlText(dumpText)
 doAssert app.state.driver.inTransaction(),
   "imported SQL stays in the uncommitted transaction until Save Changes"
 app.saveChanges()
@@ -178,6 +234,10 @@ doAssert bulkCount.rows[0][1].intVal == 1
 doAssert bulkCount.rows[0][2].intVal == 2300
 let lastBulk = app.state.driver.query("SELECT value FROM bulk WHERE id = 2300", @[], 1)
 doAssert lastBulk.rows[0][0].textVal == "v2300"
+let genRows = app.state.driver.query("SELECT base, doubled FROM gen_items", @[], 10)
+doAssert genRows.rows.len == 1
+doAssert genRows.rows[0][0].intVal == 5
+doAssert genRows.rows[0][1].intVal == 10
 doAssert app.state.driver.query("PRAGMA foreign_key_check", @[], 10).rows.len == 0
 let parentJoin = app.state.driver.query(
   "SELECT p.name FROM child c JOIN parent p ON p.id = c.parent_id", @[], 10)

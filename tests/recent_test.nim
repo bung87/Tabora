@@ -95,5 +95,23 @@ doAssert settings.sqlHistory.len == 0
 settings = loadSettings()
 doAssert settings.sqlHistory.len == 0
 
+# Preferences: timeouts and default read-only persist.
+settings = loadSettings()
+doAssert settings.busyTimeoutMs == 5000
+doAssert settings.queryTimeoutMs == 30000
+doAssert not settings.openReadOnly
+doAssert settings.setPreferences(300, 1234, 4500, true)
+settings = loadSettings()
+doAssert settings.error.len == 0, settings.error
+doAssert settings.pageSize == 300
+doAssert settings.busyTimeoutMs == 1234
+doAssert settings.queryTimeoutMs == 4500
+doAssert settings.openReadOnly
+settings.clearRecent()
+doAssert not settings.setPreferences(10, 1234, 4500, true)
+doAssert settings.pageSize == 300
+settings = loadSettings()
+doAssert settings.pageSize == 300
+
 removeDir(root)
 echo "recent test passed"

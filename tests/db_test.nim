@@ -1,4 +1,4 @@
-import std/[os, strutils, unittest]
+import std/[os, strutils, unittest, typedthreads]
 import ../src/database/[types, driver, records]
 import ../src/database/sqlite/[driver, raw]
 
@@ -8,6 +8,16 @@ proc removeIfExists(path: string) =
   let shm = path & "-shm"
   if fileExists(wal): removeFile(wal)
   if fileExists(shm): removeFile(shm)
+
+
+type
+  InterruptArgs = object
+    db: SqliteDriver
+    delayMs: int
+
+proc interruptWorker(args: InterruptArgs) {.thread.} =
+  sleep(args.delayMs)
+  args.db.interrupt()
 
 suite "SQLite driver integration":
   let dbPath = getTempDir() / ("tabora_db_test_" & $getCurrentProcessId() & ".db")
@@ -346,6 +356,27 @@ suite "SQLite driver integration":
     check timed.queryTimeoutMs == 0
     timed.close()
     removeIfExists(timeoutPath)
+
+  test "sqlite3_interrupt from a separate thread cancels a running query":
+    let interruptPath = getTempDir() / ("tabora_interrupt_" & $getCurrentProcessId() & ".db")
+    removeIfExists(interruptPath)
+    let db = newSqliteDriver()
+    db.openWithOptions(interruptPath, OpenOptions(createNew: true, queryTimeoutMs: 0))
+    var th: Thread[InterruptArgs]
+    var args = InterruptArgs(db: db, delayMs: 40)
+    createThread(th, interruptWorker, args)
+    var cancelled = false
+    try:
+      discard db.query("WITH RECURSIVE cnt(x) AS (VALUES(0) UNION ALL " &
+                       "SELECT x + 1 FROM cnt) SELECT count(*) FROM cnt", @[], 1)
+    except DbError as e:
+      cancelled = e.code == int(SQLITE_INTERRUPT) or
+                  e.msg.toLowerAscii().contains("interrupted")
+    joinThread(th)
+    check cancelled
+    check db.query("SELECT 1", @[], 1).rows[0][0].intVal == 1
+    db.close()
+    removeIfExists(interruptPath)
 
   test "schema metadata includes strict, checks, collations, expression indexes and virtual tables":
     let metaPath = getTempDir() / ("tabora_meta_" & $getCurrentProcessId() & ".db")

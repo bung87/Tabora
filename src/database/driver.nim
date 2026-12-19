@@ -38,6 +38,10 @@ method openWithOptions*(self: DatabaseDriver, path: string, options: OpenOptions
 method interrupt*(self: DatabaseDriver) {.base.} =
   discard
 
+method setTimeouts*(self: DatabaseDriver, busyTimeoutMs, queryTimeoutMs: int) {.base.} =
+  if busyTimeoutMs >= 0: self.busyTimeoutMs = busyTimeoutMs
+  if queryTimeoutMs >= 0: self.queryTimeoutMs = queryTimeoutMs
+
 method close*(self: DatabaseDriver) {.base.} =
   raise newDbError("Driver " & $self.kind & " does not implement close()")
 

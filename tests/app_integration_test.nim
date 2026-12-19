@@ -13,6 +13,7 @@ import ../src/app/state
 import ../src/ui/main_window
 import ui/containers/tree_view
 import ui/components/text_field as uiTextField
+import ui/components/drop_down
 import ui/backend/renderer/pixie/text_field as pixieTextField
 import ../src/database/driver
 
@@ -68,6 +69,38 @@ app.window.actions.onBrowseSearch()
 settle()
 doAssert app.state.browseFilter == "open"
 doAssert app.state.browse.total == 80, $app.state.browse.total
+
+# Per-column filtering and sorting controls are wired to the browse query.
+let filterColumnDd = findComponent[DropDown](app.window.rootComponent(), "browseFilterColumn")
+let sortDd = findComponent[DropDown](app.window.rootComponent(), "browseSort")
+doAssert filterColumnDd != nil and sortDd != nil
+filterColumnDd.selectedIndex = 2 # kind
+app.window.actions.onBrowseFilterColumnChanged()
+settle()
+doAssert app.state.browseFilterColumn == "kind", app.state.browseFilterColumn
+doAssert app.state.browse.total == 80, $app.state.browse.total
+filterColumnDd.selectedIndex = 3 # payload
+app.window.actions.onBrowseFilterColumnChanged()
+settle()
+doAssert app.state.browseFilterColumn == "payload"
+doAssert app.state.browse.total == 0, $app.state.browse.total
+filterColumnDd.selectedIndex = 0 # all columns
+app.window.actions.onBrowseFilterColumnChanged()
+settle()
+doAssert app.state.browse.total == 80, $app.state.browse.total
+app.window.actions.onBrowseClear()
+settle()
+doAssert app.state.browse.total == 240
+sortDd.selectedIndex = 3 # kind ASC
+app.window.actions.onBrowseSortChanged()
+settle()
+doAssert app.state.browseSortColumn == "kind" and not app.state.browseSortDesc
+doAssert app.state.browse.rows[0][1].textVal == "click", app.state.browse.rows[0][1].textVal
+sortDd.selectedIndex = 4 # kind DESC
+app.window.actions.onBrowseSortChanged()
+settle()
+doAssert app.state.browseSortDesc
+doAssert app.state.browse.rows[0][1].textVal == "open", app.state.browse.rows[0][1].textVal
 
 # Selecting a sidebar table loads it and switches to Browse Data.
 let tree = findComponent[TreeView](app.window.rootComponent(), "dbTree")

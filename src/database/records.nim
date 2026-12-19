@@ -21,44 +21,57 @@ type
     keyExpr*: string
     readOnly*: bool
 
-proc filterClause(table: TableInfo, filter: string): (string, seq[DbValue]) =
+proc hasColumn(table: TableInfo, name: string): bool =
+  for col in table.columns:
+    if col.name == name: return true
+  false
+
+proc filterClause(table: TableInfo, filter, filterColumn: string): (string, seq[DbValue]) =
   if filter.len == 0 or table.columns.len == 0:
     return ("", @[])
+  let param = dbText("%" & escapeLike(filter) & "%")
+  if filterColumn.len > 0 and hasColumn(table, filterColumn):
+    return (" WHERE (CAST(" & quoteIdent(filterColumn) &
+            " AS TEXT) LIKE ? ESCAPE '\\')", @[param])
   var parts: seq[string]
   for col in table.columns:
     parts.add "CAST(" & quoteIdent(col.name) & " AS TEXT) LIKE ? ESCAPE '\\'"
-  let param = dbText("%" & escapeLike(filter) & "%")
   var params: seq[DbValue]
   for _ in table.columns: params.add param
   (" WHERE (" & parts.join(" OR ") & ")", params)
 
-proc countRows*(db: DatabaseDriver, table: TableInfo, filter: string): int64 =
-  let (whereSql, params) = filterClause(table, filter)
+proc countRows*(db: DatabaseDriver, table: TableInfo, filter: string,
+                filterColumn = ""): int64 =
+  let (whereSql, params) = filterClause(table, filter, filterColumn)
   let sql = "SELECT COUNT(*) FROM " & quoteIdent(table.name) & whereSql
   let res = db.query(sql, params, 1)
   if res.rows.len == 0: return 0
   res.rows[0][0].intVal
 
-proc orderExpression(table: TableInfo): string =
+proc orderExpression(table: TableInfo, sortColumn: string, sortDesc: bool): string =
+  if sortColumn.len > 0 and hasColumn(table, sortColumn):
+    result = quoteIdent(sortColumn) & (if sortDesc: " DESC" else: " ASC")
+    return
   let key = keyExpression(table)
   if key.len > 0: return key
   if table.columns.len > 0: return quoteIdent(table.columns[0].name)
   ""
 
 proc fetchPage*(db: DatabaseDriver, table: TableInfo, page, pageSize: int,
-                filter: string, countTotal = true): BrowsePage =
+                filter: string, countTotal = true, filterColumn = "",
+                sortColumn = "", sortDesc = false): BrowsePage =
   result.tableName = table.name
   result.page = page
   result.pageSize = pageSize
   result.keyExpr = keyExpression(table)
   result.readOnly = not hasEditableKey(table)
 
-  let (whereSql, filterParams) = filterClause(table, filter)
+  let (whereSql, filterParams) = filterClause(table, filter, filterColumn)
   let key = if result.keyExpr.len > 0: result.keyExpr else: "NULL"
   const keyAlias = "__tabora_key"
   var sql = "SELECT " & key & " AS " & quoteIdent(keyAlias) & ", * FROM " &
             quoteIdent(table.name) & whereSql
-  let order = orderExpression(table)
+  let order = orderExpression(table, sortColumn, sortDesc)
   if order.len > 0: sql.add " ORDER BY " & order
   sql.add " LIMIT ? OFFSET ?"
 
@@ -81,7 +94,7 @@ proc fetchPage*(db: DatabaseDriver, table: TableInfo, page, pageSize: int,
     for i in 1 ..< raw.len: row.add raw[i]
     result.rows.add row
   if countTotal:
-    result.total = countRows(db, table, filter)
+    result.total = countRows(db, table, filter, filterColumn)
 
 proc insertRow*(db: DatabaseDriver, table: TableInfo,
                 values: seq[(string, DbValue)]): SqlResult =

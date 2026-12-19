@@ -1,7 +1,7 @@
 ## SQL text helpers shared by the SQL editor and the application controller.
 ## Pure string processing: no database or UI framework imports.
 
-import std/unicode
+import std/[unicode, strutils]
 
 type
   RuneSpan = tuple[a, b: int]   # indices into a seq[Rune], b exclusive
@@ -214,3 +214,216 @@ proc statementAtCursor*(sql: string, caretRuneIndex: int): string =
   if chosen < 0: chosen = 0
   let t = trimSpan(r, spans[chosen])
   sliceRunes(r, t.a, t.b)
+
+type
+  SqlStreamSplitter* = object
+    ## Incremental SQL script splitter for streaming file imports.
+    buf: string
+    hasCode: bool
+    quote: char
+    pendingQuote: bool
+    inBracket: bool
+    inLineComment: bool
+    inBlockComment: bool
+    pendingDash: bool
+    pendingSlash: bool
+    pendingStar: bool
+    currentWord: string
+    prefixWords: seq[string]
+    prefixDone: bool
+    isTrigger: bool
+    seenBegin: bool
+    triggerDepth: int
+
+proc initSqlStreamSplitter*(): SqlStreamSplitter =
+  SqlStreamSplitter()
+
+proc isStreamWordChar(c: char): bool =
+  c in {'a'..'z', 'A'..'Z', '0'..'9', '_'} or ord(c) >= 128
+
+proc resetStatement(s: var SqlStreamSplitter) =
+  s.buf.setLen(0)
+  s.hasCode = false
+  s.currentWord.setLen(0)
+  s.prefixWords.setLen(0)
+  s.prefixDone = false
+  s.isTrigger = false
+  s.seenBegin = false
+  s.triggerDepth = 0
+
+proc emitStatement(s: var SqlStreamSplitter, output: var seq[string]) =
+  if s.hasCode:
+    let text = s.buf.strip()
+    if text.len > 0: output.add text
+  s.resetStatement()
+
+proc handleStreamWord(s: var SqlStreamSplitter, word: string) =
+  let upper = word.toUpperAscii()
+  if not s.prefixDone:
+    s.prefixWords.add upper
+    if s.prefixWords.len == 1:
+      if upper != "CREATE": s.prefixDone = true
+    elif s.prefixWords.len == 2:
+      if upper == "TRIGGER":
+        s.isTrigger = true
+        s.prefixDone = true
+      elif upper notin ["TEMP", "TEMPORARY"]:
+        s.prefixDone = true
+    elif s.prefixWords.len == 3:
+      if upper == "TRIGGER": s.isTrigger = true
+      s.prefixDone = true
+  if s.isTrigger:
+    if upper == "BEGIN":
+      inc s.triggerDepth
+      s.seenBegin = true
+    elif upper == "CASE":
+      inc s.triggerDepth
+    elif upper == "END":
+      if s.triggerDepth > 0: dec s.triggerDepth
+
+proc feedSql*(s: var SqlStreamSplitter, chunk: string): seq[string] =
+  var output: seq[string]
+  var i = 0
+  while i < chunk.len:
+    let ch = chunk[i]
+    if s.pendingQuote:
+      s.pendingQuote = false
+      if ch == s.quote:
+        s.buf.add ch
+        inc i
+        continue
+      s.quote = '\0'
+
+    if s.quote != '\0':
+      if ch == s.quote:
+        s.buf.add ch
+        if i + 1 < chunk.len:
+          if chunk[i + 1] == s.quote:
+            s.buf.add chunk[i + 1]
+            i += 2
+            continue
+          s.quote = '\0'
+          inc i
+          continue
+        s.pendingQuote = true
+        inc i
+        continue
+      s.buf.add ch
+      inc i
+      continue
+
+    if s.inBracket:
+      s.buf.add ch
+      inc i
+      if ch == ']': s.inBracket = false
+      continue
+
+    if s.inLineComment:
+      s.buf.add ch
+      inc i
+      if ch == '\n' or ch == '\r': s.inLineComment = false
+      continue
+
+    if s.inBlockComment:
+      if s.pendingStar:
+        s.pendingStar = false
+        s.buf.add ch
+        inc i
+        if ch == '/':
+          s.inBlockComment = false
+        elif ch == '*':
+          s.pendingStar = true
+        continue
+      s.buf.add ch
+      inc i
+      if ch == '*': s.pendingStar = true
+      continue
+
+    if s.pendingDash:
+      s.pendingDash = false
+      if ch == '-':
+        s.buf.add ch
+        inc i
+        s.inLineComment = true
+        continue
+    if s.pendingSlash:
+      s.pendingSlash = false
+      if ch == '*':
+        s.buf.add ch
+        inc i
+        s.inBlockComment = true
+        continue
+
+    if isStreamWordChar(ch):
+      s.currentWord.add ch
+      s.buf.add ch
+      s.hasCode = true
+      inc i
+      continue
+    if s.currentWord.len > 0:
+      s.handleStreamWord(s.currentWord)
+      s.currentWord.setLen(0)
+
+    if ch in {'\'', '"', '`'}:
+      s.quote = ch
+      s.buf.add ch
+      s.hasCode = true
+      inc i
+      continue
+    if ch == '[':
+      s.inBracket = true
+      s.buf.add ch
+      s.hasCode = true
+      inc i
+      continue
+    if ch == '-':
+      s.buf.add ch
+      inc i
+      if i < chunk.len:
+        if chunk[i] == '-':
+          s.buf.add chunk[i]
+          inc i
+          s.inLineComment = true
+      else:
+        s.pendingDash = true
+      continue
+    if ch == '/':
+      s.buf.add ch
+      inc i
+      if i < chunk.len:
+        if chunk[i] == '*':
+          s.buf.add chunk[i]
+          inc i
+          s.inBlockComment = true
+      else:
+        s.pendingSlash = true
+      continue
+    if ch == ';':
+      s.buf.add ch
+      inc i
+      if not s.hasCode:
+        s.resetStatement()
+      elif (not s.isTrigger) or (s.seenBegin and s.triggerDepth == 0):
+        s.emitStatement(output)
+      continue
+    if ch notin {' ', '\t', '\r', '\n'}:
+      s.hasCode = true
+    s.buf.add ch
+    inc i
+  result = output
+
+proc finishSql*(s: var SqlStreamSplitter): seq[string] =
+  if s.currentWord.len > 0:
+    s.handleStreamWord(s.currentWord)
+    s.currentWord.setLen(0)
+  s.pendingQuote = false
+  s.quote = '\0'
+  s.inBracket = false
+  s.inLineComment = false
+  s.inBlockComment = false
+  s.pendingDash = false
+  s.pendingSlash = false
+  s.pendingStar = false
+  var output: seq[string]
+  s.emitStatement(output)
+  result = output

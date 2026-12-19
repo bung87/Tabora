@@ -6,10 +6,19 @@ import ui/core/component
 import ui/containers/vbox
 import ui/containers/hbox
 import ui/containers/scroll_view
-import ui/components/[button, label, image, text_field, text_area]
+import ui/components/[button, label, image, text_field, text_area,
+                     horizontal_progress]
 import ui/containers/dialogs/dialog
 import ui/containers/dialogs/dialog_button
+import ui/events/mouse_event
 import ./scale
+
+type
+  ProgressDialog* = ref object
+    dialog*: Dialog
+    statusLabel*: Label
+    progress*: HorizontalProgress
+    cancelButton*: Button
 
 type
   FormField* = object
@@ -93,6 +102,74 @@ proc showFormDialog*(title, description: string, fields: seq[FormField],
   result.showDialog(true)
   if inputs.len == 1 and inputs[0] of TextArea:
     TextArea(inputs[0]).focus = true
+
+proc showProgressDialog*(title, description: string,
+                         onCancel: proc(),
+                         closeOnCancel = true): ProgressDialog =
+  result = ProgressDialog()
+  let dlg = newDialog()
+  result.dialog = dlg
+  dlg.id = "progressDialog"
+  dlg.title = title
+  dlg.buttons = if closeOnCancel: DialogButtonCancel else: DialogButtonNone
+  dlg.closable = false
+
+  let content = newVBox()
+  content.customStyle.verticalSpacing = some(8.0)
+  content.width = px(420.0)
+  let desc = newLabel(wrapWords(description, 58))
+  desc.addClass("form-label")
+  desc.width = px(400.0)
+  discard content.addComponent(desc)
+
+  let status = newLabel("Starting...")
+  status.id = "progressStatus"
+  status.addClass("form-hint")
+  status.width = px(400.0)
+  result.statusLabel = status
+  discard content.addComponent(status)
+
+  let progress = newHorizontalProgress()
+  progress.id = "progressBar"
+  progress.width = px(400.0)
+  progress.height = px(12.0)
+  progress.pos = 0.0
+  result.progress = progress
+  discard content.addComponent(progress)
+
+  discard dlg.addComponent(content)
+  if closeOnCancel:
+    dlg.onDialogClosed(proc(btn: DialogButton) =
+      if btn == DialogButtonCancel and not onCancel.isNil: onCancel())
+  else:
+    let cancelBtn = newButton("Cancel")
+    cancelBtn.id = "progressCancel"
+    cancelBtn.width = px(86.0)
+    cancelBtn.registerEvent(EventClick, proc(e: MouseEvent) =
+      if not onCancel.isNil: onCancel())
+    result.cancelButton = cancelBtn
+    dlg.addFooterComponent(cancelBtn)
+  dlg.showDialog(true)
+
+proc updateProgress*(pd: ProgressDialog, percent: float, status: string) =
+  if pd.isNil: return
+  if not pd.progress.isNil:
+    pd.progress.pos = clamp(percent, 0.0, 100.0)
+  if not pd.statusLabel.isNil:
+    pd.statusLabel.text = status
+
+proc setProgressIndeterminate*(pd: ProgressDialog, value: bool) =
+  if not pd.isNil and not pd.progress.isNil:
+    Progress(pd.progress).indeterminate = value
+
+proc setProgressCancelEnabled*(pd: ProgressDialog, enabled: bool) =
+  if not pd.isNil and not pd.cancelButton.isNil:
+    pd.cancelButton.disabled = not enabled
+
+proc closeProgressDialog*(pd: ProgressDialog) =
+  if pd.isNil or pd.dialog.isNil: return
+  if not pd.dialog.isDisposed and not pd.dialog.hidden:
+    pd.dialog.hideDialog(DialogButtonOk)
 
 proc showTextDialog*(title, description, value: string,
                      onOk: proc(text: string)): Dialog =

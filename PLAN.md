@@ -237,24 +237,34 @@ Implemented operations:
   with per-statement classification; writes stay in one transaction unless the script has
   explicit transaction control, and runtime errors roll back a transaction started by the script.
 - Out-of-process/interrupt cancellation (`sqlite3_interrupt`) and progress-handler query timeouts;
-  prepared statements are cached and the cache is cleared on schema-changing statements.
+  interactive Execute SQL runs on a worker thread with a cancellable progress dialog; prepared
+  statements are cached and the cache is cleared on schema-changing statements.
 - Show result grids, status, elapsed time and errors.
 - Save and revert uncommitted changes.
 - Compact (`VACUUM`) and integrity check (`PRAGMA integrity_check`).
 - Recent databases (persisted in the platform config directory).
-- Preferences: rows per page (persisted).
+- Preferences: rows per page, busy timeout, query timeout and default read-only opening
+  (persisted).
 - SQL editor syntax highlighting (keywords, strings, comments, numbers, parameters and operators)
   with live updates on edit; line-number gutter; execute selection or statement at cursor;
   persisted SQL history.
 - Sidebar and grid context menus; keyboard shortcuts matching menu labels.
-- Schema editing: rename table, edit view/index/trigger SQL via drop+recreate in a savepoint,
-  create unique/regular index, create trigger, drop with confirmation.
-- CSV import/export (header/headerless, optional type inference to INTEGER/REAL/TEXT) and full
-  SQL dump export; imports participate in the normal transaction.
+- Per-column filter selector and ASC/DESC sort selector in Browse Data.
+- Structure grid exposes collation, generated/hidden flags, STRICT/VIRTUAL/WITHOUT ROWID
+  table metadata and CHECK expressions.
+- Schema editing: rename table, add/rename/drop column, edit view/index/trigger SQL via
+  drop+recreate in a savepoint, create unique/regular index, create trigger, drop with
+  confirmation.
+- Streaming CSV import (delimiter, encoding, column mapping, preview, header/headerless,
+  optional type inference to INTEGER/REAL/TEXT), CSV export options (table, delimiter,
+  header, encoding) and SQL dump options (schema/data/selective tables); imports participate
+  in the normal transaction. Large GUI operations run in chunks with a progress dialog,
+  Cancel rollback/cleanup and atomic temp-file finalization for exports.
 
 Explicit non-goals for the SQLite MVP:
 
-- Visual table designer beyond name + column-definition SQL.
+- Full visual table designer with arbitrary constraint/type rebuilds; column editing supports
+  add/rename/drop through SQLite ALTER TABLE and creation uses a column-definition SQL fragment.
 - Native OS menu, grid column resizing/reordering and screen-reader accessibility (blocked by
   NimUI 0.1 APIs; documented rather than faked).
 - Attachments, encryption and remote database access.
