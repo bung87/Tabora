@@ -136,8 +136,7 @@ scripts/run_all.sh
   switching or leaving menus.
 - `tests/render_test.nim` — headless render at 1200×800, including edge-to-edge
   workspace tab pages and splitter gripper idle/hover/down state checks.
-- `tests/render_hidpi_test.nim` — 2× render at 2400×1600 and 1800×1200 using
-  NimUI's upstream UI scale and `@2x` icon assets.
+- `tests/render_hidpi_test.nim` — 2× render at 2400×1600 and 1800×1200.
 
 Native screenshots can be produced without screen-recording permission:
 
@@ -152,7 +151,7 @@ DYLD_LIBRARY_PATH="$(brew --prefix sdl3)/lib" build/tabora
 ## Architecture
 
 ```
-src/tabora.nim              composition root, resource roots, UI scale, window loop
+src/tabora.nim              composition root, resource roots, window loop
 src/app/application.nim     actions and UI↔database orchestration
 src/app/state.nim           application state (no NimUI imports)
 src/app/recent.nim          recent databases + preferences + SQL history (JSON)
@@ -232,19 +231,6 @@ Rules kept by the code:
   cancelled imports roll back their savepoint and exports remove their
   temporary output.
 
-## HiDPI and display scale
-
-HiDPI is handled upstream by NimUI `3c6a85c` (high-density SDL window, backing-pixel
-rendering and mouse mapping, one UI scale for CSS/theme/XML/bitmaps, `@2x` asset
-selection and scale-change callbacks); Tabora carries no HiDPI patch. Tabora's
-side is limited to `options.minWidth/minHeight = 900/600`, sizing programmatic
-dimensions with `px()`, and shipping `name@2x.png` icon variants.
-
-On `options.onScaleChanged`, Tabora re-applies its custom CSS and rebuilds the
-main window at the new scale, preserving the open database, current table, SQL
-editor text/result, active tab and sidebar visibility (in-window dialogs should
-be completed/closed before moving displays).
-
 ## Known performance limitations
 
 - **Browse grid memory growth on very large tables** — incremental page append
@@ -290,10 +276,8 @@ Local bugfix patches still carried in `patches/` for pinned NimUI `3c6a85c`
   enter/leave instead of only adding it after a drag, and resync the pointer
   flag on release so hover clears reliably.
 
-Upstream tracking for these and related issues:
+Upstream tracking for these and related open issues:
 
-- [nimui#1](https://github.com/ghazalialshafi/nimui/issues/1) — tooltip
-  use-after-dispose; verified fixed in `3c6a85c` and closed.
 - [nimui#2](https://github.com/ghazalialshafi/nimui/issues/2) — focus disposal,
   messageBox close bridge, menubar hover and deferred dialog callbacks (first
   four local patches above).
@@ -309,16 +293,11 @@ Upstream tracking for these and related issues:
   down resets selection under overlapping popups/modals
   (`nimui-textfield-click.patch`).
 
-HiDPI, styled text spans, native bold fonts, monospace fallbacks, text edit
-commands, close/scale callbacks and dirty-rectangle rendering are upstream
-features in `3c6a85c`; the former `nimui-hidpi`, `nimui-text-colors` and
-`nimui-tooltip-dispose` patches were removed.
-
 ## Icons and font
 
 - Oxygen Icons — LGPL-3.0+; see `resources/icons/ATTRIBUTION.md` and
   `resources/licenses/OXYGEN-COPYING.txt`. 2× variants are stored as
-  `name@2x.png` next to logical icons for NimUI's HiDPI asset selection.
+  `name@2x.png` next to logical icons.
 - Source Sans 3 Regular + Bold — SIL OFL 1.1; see `resources/fonts/`.
 - NimUI (MIT), Pixie stack (MIT), SDL3 (zlib), SQLite (public domain).
 
