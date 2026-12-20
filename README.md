@@ -131,7 +131,8 @@ scripts/run_all.sh
 - `tests/window_lifecycle_test.nim` — window-close guard for uncommitted
   changes (Save/Revert/Cancel prompt) and rebuilding the UI after a display
   scale change while preserving database/SQL state.
-- `tests/render_test.nim` — headless render at 1200×800.
+- `tests/render_test.nim` — headless render at 1200×800, including edge-to-edge
+  workspace tab pages and splitter gripper idle/hover/down state checks.
 - `tests/render_hidpi_test.nim` — 2× render at 2400×1600 and 1800×1200 using
   NimUI's upstream UI scale and `@2x` icon assets.
 
@@ -153,6 +154,7 @@ src/app/application.nim     actions and UI↔database orchestration
 src/app/state.nim           application state (no NimUI imports)
 src/app/recent.nim          recent databases + preferences + SQL history (JSON)
 src/app/sql_text.nim        SQL statement splitting and statement-at-caret
+src/app/sql_highlight.nim   SQL tokenizer → NimUI styled text spans
 src/app/security_scoped_bookmarks.nim  macOS security-scoped file bookmarks
 src/database/               driver contract, shared values/schema, records
 src/database/csv.nim        CSV encoding/parsing helpers (pure)
@@ -175,9 +177,16 @@ Rules kept by the code:
 - Writes stay in an explicit transaction; Save commits, Revert rolls back.
 - Large tables use a hybrid pager: 200 rows per page, Prev/Next page navigation,
   and scroll-near-the-end appends the next page. Filtering resets the loaded
-  window. Arbitrary SQL results are capped at 2,000 rows.
+  window. Arbitrary SQL results are capped at 2,000 rows. Loaded pages are kept
+  in memory until the table/query is reset (see known performance limitations).
 - Grid cells show a 160-character, single-line preview; the full value stays in
   the database and in the Edit Cell dialog. Cells clip to their column width.
+- Workspace tab pages fill `tabview-content` edge-to-edge via `no-padding
+  no-border` on `workspaceTabs`, overriding NimUI's default padded/bordered tab
+  panel (upstream issue #3).
+- Splitter grippers use a visible idle background (`#ececec`) with hover
+  (`#e3e9f0`) and drag (`#d6e0ea`) tints matching the rest of the desktop theme
+  (upstream issue #4).
 
 ## Shortcuts, context menus and editing
 
@@ -241,6 +250,20 @@ rebuilds the main window at the new scale, preserving the open database, current
 table, SQL editor text/result, active tab and sidebar visibility; open dialogs
 are in-window modals and should be completed/closed before moving displays.
 
+## Known performance limitations
+
+- **Browse grid memory growth on very large tables** — incremental page append
+  keeps all loaded pages in `app.state.browse.rows`, `browseGridModel.rows` and
+  the grid `ArrayDataSource`; scrolling through a 100k-row table can grow RSS by
+  hundreds of MB. Wide tables (many columns) also have higher per-scroll
+  validation cost because every visible cell is a NimUI widget. Tracked in
+  [#1](https://github.com/bung87/Tabora/issues/1).
+- **SQL editor highlighting on large files** — syntax highlighting and the
+  gutter update re-scan the full document synchronously on every edit, and
+  NimUI styled spans / text validation / undo snapshots are full-document too;
+  files of thousands of lines can lag per keystroke. Tracked in
+  [#2](https://github.com/bung87/Tabora/issues/2).
+
 ## Known NimUI limitations
 
 - In-window menu bar, not an OS-native menu bar. NimUI has no native menu hook
@@ -276,10 +299,24 @@ Local bugfix patches still carried in `patches/` for pinned NimUI `3c6a85c`
   enter/leave instead of only adding it after a drag, and resync the pointer
   flag on release so hover clears reliably.
 
-These remaining bugs are reported upstream as
-[ghazalialshafi/nimui#2](https://github.com/ghazalialshafi/nimui/issues/2);
-tooltip-dispose ([nimui#1](https://github.com/ghazalialshafi/nimui/issues/1))
-was verified fixed in `3c6a85c` and closed.
+Upstream tracking for these and related issues:
+
+- [nimui#1](https://github.com/ghazalialshafi/nimui/issues/1) — tooltip
+  use-after-dispose; verified fixed in `3c6a85c` and closed.
+- [nimui#2](https://github.com/ghazalialshafi/nimui/issues/2) — focus disposal,
+  messageBox close bridge, menubar hover and deferred dialog callbacks (first
+  four local patches above).
+- [nimui#3](https://github.com/ghazalialshafi/nimui/issues/3) — default
+  `tabview-content` white padded frame (worked around in Tabora with
+  `no-padding no-border`).
+- [nimui#4](https://github.com/ghazalialshafi/nimui/issues/4) — default splitter
+  gripper transparent idle background vs filled hover/down (worked around in
+  Tabora's theme).
+- [nimui#5](https://github.com/ghazalialshafi/nimui/issues/5) — splitter gripper
+  `:hover` tracking and clearing (`nimui-splitter-hover.patch`).
+- [nimui#6](https://github.com/ghazalialshafi/nimui/issues/6) — text-field mouse
+  down resets selection under overlapping popups/modals
+  (`nimui-textfield-click.patch`).
 
 Upstream now provides HiDPI scaling, styled text spans / syntax highlighting,
 native bold fonts with a Bold sibling, monospace fallbacks, select-all /
