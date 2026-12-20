@@ -182,8 +182,9 @@ Rules kept by the code:
   and scroll-near-the-end appends the next page. Filtering resets the loaded
   window. Arbitrary SQL results are capped at 2,000 rows. Loaded pages are kept
   in memory until the table/query is reset (see known performance limitations).
-- Grid cells show a 160-character, single-line preview; the full value stays in
-  the database and in the Edit Cell dialog. Cells clip to their column width.
+- Grid cells do not wrap and clip to their column width; Tabora shows a
+  160-character, single-line preview while the full value stays in the database
+  and in the Edit Cell dialog.
 - Workspace tab pages fill `tabview-content` edge-to-edge via `no-padding
   no-border` on `workspaceTabs`, overriding NimUI's default padded/bordered tab
   panel (upstream issue #3).
@@ -231,27 +232,18 @@ Rules kept by the code:
   cancelled imports roll back their savepoint and exports remove their
   temporary output.
 
-## HiDPI on macOS/Retina
+## HiDPI and display scale
 
-NimUI 3c6a85c handles HiDPI upstream: the SDL3 window is created with
-`WINDOW_HIGH_PIXEL_DENSITY`, the renderer draws at backing-store pixel size,
-mouse coordinates are converted from window points to backing pixels, and one
-UI scale is applied to CSS `px` values, theme variables, XML dimensions, inline
-styles and bitmaps. Tabora sets `options.minWidth/minHeight = 900/600`, sizes
-programmatic dimensions with `px()` from `nimui/styles/composite_style_sheet`,
-and ships `name@2x.png` Oxygen artwork next to each logical icon so NimUI picks
-the 2× file on high-density displays. No HiDPI patch is needed any more.
+HiDPI is handled upstream by NimUI `3c6a85c` (high-density SDL window, backing-pixel
+rendering and mouse mapping, one UI scale for CSS/theme/XML/bitmaps, `@2x` asset
+selection and scale-change callbacks); Tabora carries no HiDPI patch. Tabora's
+side is limited to `options.minWidth/minHeight = 900/600`, sizing programmatic
+dimensions with `px()`, and shipping `name@2x.png` icon variants.
 
-Grid cells no longer wrap (NimUI clips table cells to one line), and Tabora
-still caps previews at 160 single-line characters for very wide values; the
-full value stays in the database and the Edit Cell dialog. The window minimum is
-enforced by NimUI from the toolkit options.
-
-When the window moves to a display with a different scale, NimUI re-applies the
-theme and calls `options.onScaleChanged`. Tabora re-applies its custom CSS and
-rebuilds the main window at the new scale, preserving the open database, current
-table, SQL editor text/result, active tab and sidebar visibility; open dialogs
-are in-window modals and should be completed/closed before moving displays.
+On `options.onScaleChanged`, Tabora re-applies its custom CSS and rebuilds the
+main window at the new scale, preserving the open database, current table, SQL
+editor text/result, active tab and sidebar visibility (in-window dialogs should
+be completed/closed before moving displays).
 
 ## Known performance limitations
 
@@ -317,10 +309,9 @@ Upstream tracking for these and related issues:
   down resets selection under overlapping popups/modals
   (`nimui-textfield-click.patch`).
 
-Upstream now provides HiDPI scaling, styled text spans / syntax highlighting,
-native bold fonts with a Bold sibling, monospace fallbacks, select-all /
-undo / redo, close-request callbacks, scale-change callbacks and dirty-rectangle
-rendering; the former `nimui-hidpi`, `nimui-text-colors` and
+HiDPI, styled text spans, native bold fonts, monospace fallbacks, text edit
+commands, close/scale callbacks and dirty-rectangle rendering are upstream
+features in `3c6a85c`; the former `nimui-hidpi`, `nimui-text-colors` and
 `nimui-tooltip-dispose` patches were removed.
 
 ## Icons and font
