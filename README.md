@@ -185,11 +185,11 @@ Rules kept by the code:
   160-character, single-line preview while the full value stays in the database
   and in the Edit Cell dialog.
 - Workspace tab pages fill `tabview-content` edge-to-edge via `no-padding
-  no-border` on `workspaceTabs`, overriding NimUI's default padded/bordered tab
-  panel (upstream issue #3).
-- Splitter grippers use a visible idle background (`#ececec`) with hover
-  (`#e3e9f0`) and drag (`#d6e0ea`) tints matching the rest of the desktop theme
-  (upstream issue #4).
+  no-border` on `workspaceTabs`, overriding HaxeUI/NimUI's default padded and
+  bordered tab panel.
+- Splitter grippers override HaxeUI/NimUI's default transparent gripper style
+  with a visible idle background (`#ececec`) and hover (`#e3e9f0`) / drag
+  (`#d6e0ea`) tints matching the rest of the desktop theme.
 
 ## Shortcuts, context menus and editing
 
@@ -281,12 +281,6 @@ Upstream tracking for these and related open issues:
 - [nimui#2](https://github.com/ghazalialshafi/nimui/issues/2) — focus disposal,
   messageBox close bridge, menubar hover and deferred dialog callbacks (first
   four local patches above).
-- [nimui#3](https://github.com/ghazalialshafi/nimui/issues/3) — default
-  `tabview-content` white padded frame (worked around in Tabora with
-  `no-padding no-border`).
-- [nimui#4](https://github.com/ghazalialshafi/nimui/issues/4) — default splitter
-  gripper transparent idle background vs filled hover/down (worked around in
-  Tabora's theme).
 - [nimui#5](https://github.com/ghazalialshafi/nimui/issues/5) — splitter gripper
   `:hover` tracking and clearing (`nimui-splitter-hover.patch`).
 - [nimui#6](https://github.com/ghazalialshafi/nimui/issues/6) — text-field mouse
