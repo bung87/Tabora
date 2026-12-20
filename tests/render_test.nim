@@ -7,6 +7,8 @@ import nimui/core/[component, screen]
 import nimui/components/label
 import nimui/backend/screen_impl
 import nimui/backend/embedded_assets
+import nimui/backend/input_impl
+import nimui/backend/frame_pump
 import ../src/ui/theme
 import ../src/ui/main_window
 import ../src/ui/grid
@@ -122,6 +124,24 @@ proc buildAndRender(width, height: int, path: string) =
   doAssert vSplitterGripper.style.backgroundColor == some(0xECECEC),
     "vertical splitter gripper should be visible at rest, got " &
     $vSplitterGripper.style.backgroundColor
+
+  # Gripper hover/down follow the pointer and clear after dragging away.
+  let gx = vSplitterGripper.screenLeft() + vSplitterGripper.width() / 2.0
+  let gy = vSplitterGripper.screenTop() + vSplitterGripper.height() / 2.0
+  handleMouseMove(gx, gy)
+  settle()
+  doAssert vSplitterGripper.hasClass(":hover"), "gripper should hover under the pointer"
+  handleMouseButton(true, mouseLeft, gx, gy)
+  handleMouseMove(gx, gy + 12.0)
+  settle()
+  doAssert vSplitterGripper.hasClass(":down"), "dragged gripper should be :down"
+  handleMouseButton(false, mouseLeft, gx, gy + 12.0)
+  settle()
+  handleMouseMove(1100.0, 700.0)
+  settle()
+  doAssert not vSplitterGripper.hasClass(":hover"),
+    "gripper hover must clear after the pointer leaves"
+  doAssert not vSplitterGripper.hasClass(":down")
 
 buildAndRender(1200, 800, "/tmp/tabora_1200.png")
 let scr = screen.instance()

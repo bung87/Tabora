@@ -95,7 +95,8 @@ by choice (full-value transaction editing), rather than inline cell editors/row 
 
 - NimUI: MIT; port of HaxeUI (MIT). Tabora pins `3c6a85c` and carries only the remaining
   local bugfix patches in `patches/` (focus disposal, message-box close bridge, menu-bar hover,
-  dialog deferred-dispose guards, and text-field click routing around overlapping popups).
+  dialog deferred-dispose guards, text-field click routing around overlapping popups, and
+  splitter gripper hover tracking).
   HiDPI, text-colors/syntax highlighting and tooltip disposal are upstream and no longer patched.
 - Pixie stack: MIT (fetched by NimUI's setup script).
 - SDL3: zlib. Linked dynamically as a system dependency in development builds; the macOS

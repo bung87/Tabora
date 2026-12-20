@@ -272,6 +272,9 @@ Local bugfix patches still carried in `patches/` for pinned NimUI `3c6a85c`
 - `nimui-textfield-click.patch` — clicks on an overlapping popup menu/modal
   are routed to a text field underneath, resetting the caret/selection before
   Edit-menu Cut/Copy/Paste runs.
+- `nimui-splitter-hover.patch` — splitter grippers track `:hover` from pointer
+  enter/leave instead of only adding it after a drag, and resync the pointer
+  flag on release so hover clears reliably.
 
 These remaining bugs are reported upstream as
 [ghazalialshafi/nimui#2](https://github.com/ghazalialshafi/nimui/issues/2);
