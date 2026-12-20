@@ -3,14 +3,13 @@
 ## view API. SQLite details stay below this module; widgets never see them.
 
 import std/[os, strutils, unicode, times, atomics, typedthreads]
-import ui/core/screen
-import ui/call_later
-import ui/backend/file_dialog_hooks
-import ui/backend/text_input_hooks
+import nimui/core/screen
+import nimui/call_later
+import nimui/backend/file_dialog_hooks
+import nimui/backend/text_input_hooks
 import ../ui/main_window
 import ../ui/grid
 import ../ui/dialogs
-import ../ui/scale
 import ../database/[driver, types, records, identifiers]
 import ../database/sqlite/driver
 import ../database/csv
@@ -130,16 +129,16 @@ proc buildSidebarModel(app: TaboraApp): SidebarModel =
   result.databaseLabel = extractFilename(app.state.dbPath)
   for t in app.state.schema.tables:
     result.tables.add SidebarNode(kind: "table", name: t.name, tableName: t.name,
-                                  icon: scaledIcon("icons/16/view-form-table.png"))
+                                  icon: "icons/16/view-form-table.png")
   for v in app.state.schema.views:
     result.views.add SidebarNode(kind: "view", name: v.name, tableName: v.name,
-                                 icon: scaledIcon("icons/16/view-list-text.png"))
+                                 icon: "icons/16/view-list-text.png")
   for idx in app.state.schema.indexes:
     result.indexes.add SidebarNode(kind: "index", name: idx.name, tableName: idx.tableName,
-                                   icon: scaledIcon("icons/16/index.png"))
+                                   icon: "icons/16/index.png")
   for trg in app.state.schema.triggers:
     result.triggers.add SidebarNode(kind: "trigger", name: trg.name, tableName: trg.tableName,
-                                    icon: scaledIcon("icons/16/trigger.png"))
+                                    icon: "icons/16/trigger.png")
 
 proc showNoTable(app: TaboraApp) =
   app.window.showBrowseEmpty("No table selected",
@@ -574,6 +573,17 @@ proc finishQuit(app: TaboraApp) =
 
 proc exitApp(app: TaboraApp) =
   app.closeWithPrompt(proc() = app.finishQuit())
+
+proc requestWindowClose*(app: TaboraApp): bool =
+  ## SDL window-close hook: return true to let the backend stop the loop.
+  ## Uncommitted changes are resolved through the same Save/Revert prompt as
+  ## File > Exit; the prompt is asynchronous, so veto this close request.
+  if app.state.isModified():
+    app.closeWithPrompt(proc() = app.finishQuit())
+    return false
+  if app.state.isOpen() and not app.closeDatabase():
+    return false
+  true
 
 proc openConfiguredDatabase(app: TaboraApp, path: string, createNew = false,
                             forceReadOnly = false) =
@@ -3398,11 +3408,11 @@ proc documentation(app: TaboraApp) =
   showHelpDialog("Tabora Documentation", @[
     ("Opening databases", "File > Open Database, Open Database Read-Only, or Ctrl+O. Use New Database for a new SQLite file. Read-only connections show their state in the status bar and disable grid/schema writes. URI filenames and busy/query timeouts are available through the driver/app open options."),
     ("Browsing", "Select a table or view in the sidebar. Browse Data loads 200 rows per page; scrolling near the end appends the next page while Prev/Next still move between pages. Filter a specific column or all columns, sort ASC/DESC, and reset the loaded window on query changes. Insert, Edit Cell and Delete work when the table has a usable row key."),
-    ("Editing model", "Writes stay inside one SQLite transaction. Save Changes commits them; Revert Changes rolls them back. The status bar shows whether changes are uncommitted. Tables support Add Column, Rename Column and Drop Column from Tools or the sidebar context menu."),
+    ("Editing model", "Writes stay inside one SQLite transaction. Save Changes commits them; Revert Changes rolls them back. The status bar shows whether changes are uncommitted, and closing the window with pending changes prompts Save/Revert/Cancel. Tables support Add Column, Rename Column and Drop Column from Tools or the sidebar context menu. The Edit menu provides Undo, Redo, Cut, Copy, Paste and Select All for the focused text input."),
     ("Execute SQL", "Ctrl+Enter runs the selection or statement at the caret; Ctrl+Shift+Enter / Execute All runs every statement as a script with per-statement classification. Long interactive statements run on a worker with a Cancel button that calls sqlite3_interrupt. Keywords, strings, comments, numbers, parameters and operators are syntax-highlighted. SELECT results are capped at 2,000 rows. Mutating statements join the same uncommitted transaction."),
     ("Import/export", "CSV import previews the file and supports delimiter, encoding, column mapping, header/headerless and type inference; CSV/SQL imports stream chunks from disk. CSV export supports table/delimiter/header/encoding; SQL dump supports schema/data/selective-table modes. Large operations show a progress dialog and can be cancelled; cancelled imports roll back and exports remove temporary output."),
     ("Preferences", "Rows per page, busy timeout, query timeout and default read-only opening are persisted and applied to opened connections."),
-    ("Limits", "Views and WITHOUT ROWID tables with composite keys are read-only in the grid. BLOBs are shown but not edited. Query timeouts interrupt runaway statements; explicit transaction-control statements in a script are honored as written. NimUI provides no native OS menu bar.")
+    ("Limits", "Views and WITHOUT ROWID tables with composite keys are read-only in the grid. BLOBs are shown but not edited. Query timeouts interrupt runaway statements; explicit transaction-control statements in a script are honored as written. NimUI's sdl + pixie backend provides an in-window menu bar rather than a native OS menu, and uses in-window modal dialogs instead of multiple native windows.")
   ])
 
 proc about(app: TaboraApp) =
@@ -3468,66 +3478,97 @@ proc install*(app: TaboraApp) =
     app.state.settings.error = ""
     app.window.showInfo(message, "Tabora Configuration")
 
+proc makeWindowActions(self: TaboraApp): WindowActions =
+  result = WindowActions()
+  result.onOpenDatabase = proc() = self.chooseOpen()
+  result.onOpenReadOnlyDatabase = proc() = self.chooseOpenReadOnly()
+  result.onNewDatabase = proc() = self.chooseNew()
+  result.onOpenRecent = proc(path: string) = self.chooseRecent(path)
+  result.onClearRecent = proc() = self.clearRecent()
+  result.onCloseDatabase = proc() = self.closeWithPrompt(proc() = discard)
+  result.onExit = proc() = self.exitApp()
+  result.onSaveChanges = proc() = self.saveChanges()
+  result.onRevertChanges = proc() = self.revertChanges()
+  result.onRefresh = proc() = self.refreshSchema()
+  result.onCreateTable = proc() = self.createTable()
+  result.onCreateIndex = proc() = self.createIndex()
+  result.onExecuteSql = proc() = self.window.switchToSql()
+  result.onRunSql = proc() = self.executeSqlInteractive()
+  result.onRunSqlScript = proc() = self.executeSqlScriptInteractive()
+  result.onCompact = proc() = self.compactDatabase()
+  result.onIntegrityCheck = proc() = self.integrityCheck()
+  result.onPreferences = proc() = self.preferences()
+  result.onDocumentation = proc() = self.documentation()
+  result.onAbout = proc() = self.about()
+  result.onViewStructure = proc() = self.window.switchToStructure()
+  result.onViewBrowse = proc() = self.window.switchToBrowse()
+  result.onViewSql = proc() = self.window.switchToSql()
+  result.onToggleSidebar = proc() = self.window.toggleSidebar()
+  result.onBrowseRefresh = proc() = self.reloadBrowseWindow()
+  result.onBrowseSearch = proc() = self.browseSearch()
+  result.onBrowseClear = proc() = self.browseClear()
+  result.onBrowseFilterColumnChanged = proc() = self.browseFilterColumnChanged()
+  result.onBrowseSortChanged = proc() = self.browseSortChanged()
+  result.onBrowsePrev = proc() = self.browsePrev()
+  result.onBrowseNext = proc() = self.browseNext()
+  result.onBrowseScroll = proc() = self.browseScrolled()
+  result.onBrowseAdd = proc() = self.browseAdd()
+  result.onBrowseDelete = proc() = self.browseDelete()
+  result.onBrowseCellApply = proc() = self.browseCellApply()
+  result.onBrowseCellCancel = proc() = self.browseCellCancel()
+  result.onBrowseCellEdit = proc() = self.browseCellEdit()
+  result.onBrowseCellSetNull = proc() = self.browseCellSetNull()
+  result.onCellSelected = proc(row, col: int) = self.browseCellSelected(row, col)
+  result.onCellDoubleClicked = proc(row, col: int) = self.editCellAt(row, col)
+  result.onBrowseTableChanged = proc() = self.browseTableChanged()
+  result.onTableSelected = proc(table: string) = self.selectTable(table, true)
+  result.onSqlHistoryPick = proc(index: int) = self.pickSqlHistory(index)
+  result.onSqlHistoryClear = proc() = self.clearSqlHistory()
+  result.onEditSchema = proc(kind, name: string) = self.editSchemaObject(kind, name)
+  result.onDropSchema = proc(kind, name: string) = self.dropSchemaObject(kind, name)
+  result.onCopySchemaSql = proc(kind, name: string) = self.copySchemaSql(kind, name)
+  result.onImportCsv = proc() = self.chooseImportCsv()
+  result.onImportSql = proc() = self.chooseImportSql()
+  result.onExportCsv = proc() = self.chooseExportCsv()
+  result.onExportSql = proc() = self.chooseExportSql()
+  result.onCreateTrigger = proc() = self.createTrigger()
+  result.onColumnOperation = proc(op, table: string) =
+    self.editColumnsDialog(op, table)
+
+proc rebuildWindowForScale*(app: TaboraApp) =
+  ## NimUI calls onScaleChanged when the window moves to a display with another
+  ## scale. Theme CSS is already re-applied by NimUI; Tabora rebuilds the main
+  ## window so inline px sizes and XML geometry use the new scale too.
+  let old = app.window
+  var sql = ""
+  var tab = 0
+  var sidebarVisible = true
+  if not old.isNil:
+    sql = old.sqlText()
+    tab = old.currentTab()
+    sidebarVisible = old.sidebarIsVisible()
+    disposeMainWindow(old)
+  app.window = newMainWindow(app.makeWindowActions())
+  discard screen.instance().addComponent(app.window.rootComponent())
+  app.window.setRecentDatabases(app.state.settings.recentPaths)
+  app.window.setSqlHistory(app.state.settings.sqlHistory)
+  if app.state.isOpen():
+    app.applySchemaUi()
+    if app.state.sqlHasResult and app.state.sqlResult.columns.len > 0:
+      app.presentSqlResult(app.state.sqlResult)
+  else:
+    app.resetUi()
+  app.window.setSqlText(sql)
+  if not sidebarVisible: app.window.toggleSidebar()
+  case tab
+  of 0: app.window.switchToStructure()
+  of 1: app.window.switchToBrowse()
+  of 2: app.window.switchToSql()
+  else: discard
+
 proc newTaboraApp*(quitHook: proc(): void = nil): TaboraApp =
   let settings = loadSettings()
   let state = newAppState(settings)
   result = TaboraApp(state: state, quitHook: quitHook)
   let self = result
-
-  var actions = WindowActions()
-  actions.onOpenDatabase = proc() = self.chooseOpen()
-  actions.onOpenReadOnlyDatabase = proc() = self.chooseOpenReadOnly()
-  actions.onNewDatabase = proc() = self.chooseNew()
-  actions.onOpenRecent = proc(path: string) = self.chooseRecent(path)
-  actions.onClearRecent = proc() = self.clearRecent()
-  actions.onCloseDatabase = proc() = self.closeWithPrompt(proc() = discard)
-  actions.onExit = proc() = self.exitApp()
-  actions.onSaveChanges = proc() = self.saveChanges()
-  actions.onRevertChanges = proc() = self.revertChanges()
-  actions.onRefresh = proc() = self.refreshSchema()
-  actions.onCreateTable = proc() = self.createTable()
-  actions.onCreateIndex = proc() = self.createIndex()
-  actions.onExecuteSql = proc() = self.window.switchToSql()
-  actions.onRunSql = proc() = self.executeSqlInteractive()
-  actions.onRunSqlScript = proc() = self.executeSqlScriptInteractive()
-  actions.onCompact = proc() = self.compactDatabase()
-  actions.onIntegrityCheck = proc() = self.integrityCheck()
-  actions.onPreferences = proc() = self.preferences()
-  actions.onDocumentation = proc() = self.documentation()
-  actions.onAbout = proc() = self.about()
-  actions.onViewStructure = proc() = self.window.switchToStructure()
-  actions.onViewBrowse = proc() = self.window.switchToBrowse()
-  actions.onViewSql = proc() = self.window.switchToSql()
-  actions.onToggleSidebar = proc() = self.window.toggleSidebar()
-  actions.onBrowseRefresh = proc() = self.reloadBrowseWindow()
-  actions.onBrowseSearch = proc() = self.browseSearch()
-  actions.onBrowseClear = proc() = self.browseClear()
-  actions.onBrowseFilterColumnChanged = proc() = self.browseFilterColumnChanged()
-  actions.onBrowseSortChanged = proc() = self.browseSortChanged()
-  actions.onBrowsePrev = proc() = self.browsePrev()
-  actions.onBrowseNext = proc() = self.browseNext()
-  actions.onBrowseScroll = proc() = self.browseScrolled()
-  actions.onBrowseAdd = proc() = self.browseAdd()
-  actions.onBrowseDelete = proc() = self.browseDelete()
-  actions.onBrowseCellApply = proc() = self.browseCellApply()
-  actions.onBrowseCellCancel = proc() = self.browseCellCancel()
-  actions.onBrowseCellEdit = proc() = self.browseCellEdit()
-  actions.onBrowseCellSetNull = proc() = self.browseCellSetNull()
-  actions.onCellSelected = proc(row, col: int) = self.browseCellSelected(row, col)
-  actions.onCellDoubleClicked = proc(row, col: int) = self.editCellAt(row, col)
-  actions.onBrowseTableChanged = proc() = self.browseTableChanged()
-  actions.onTableSelected = proc(table: string) = self.selectTable(table, true)
-  actions.onSqlHistoryPick = proc(index: int) = self.pickSqlHistory(index)
-  actions.onSqlHistoryClear = proc() = self.clearSqlHistory()
-  actions.onEditSchema = proc(kind, name: string) = self.editSchemaObject(kind, name)
-  actions.onDropSchema = proc(kind, name: string) = self.dropSchemaObject(kind, name)
-  actions.onCopySchemaSql = proc(kind, name: string) = self.copySchemaSql(kind, name)
-  actions.onImportCsv = proc() = self.chooseImportCsv()
-  actions.onImportSql = proc() = self.chooseImportSql()
-  actions.onExportCsv = proc() = self.chooseExportCsv()
-  actions.onExportSql = proc() = self.chooseExportSql()
-  actions.onCreateTrigger = proc() = self.createTrigger()
-  actions.onColumnOperation = proc(op, table: string) =
-    self.editColumnsDialog(op, table)
-
-  self.window = newMainWindow(actions)
+  self.window = newMainWindow(self.makeWindowActions())

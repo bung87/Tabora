@@ -6,7 +6,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DEPS="$ROOT/.deps"
 NIMUI="$DEPS/nimui"
 NIMUI_URL="https://github.com/ghazalialshafi/nimui.git"
-NIMUI_COMMIT="cb8db940734daf7efe2376a64a44ffe03d69fc9d"
+NIMUI_COMMIT="3c6a85c0d62dc9b41d3399d52a3d8ea804ee3529"
 PATCH_DIR="$ROOT/patches"
 
 if ! command -v nim >/dev/null 2>&1; then
@@ -30,12 +30,14 @@ if ! git -C "$NIMUI" cat-file -e "$NIMUI_COMMIT^{commit}" 2>/dev/null; then
 fi
 
 # .deps/nimui is a managed dependency: reset tracked files to the pinned commit,
-# then apply Tabora's patch. Untracked Pixie deps/ are left untouched.
+# then apply Tabora's remaining local bugfix patches. Untracked Pixie deps/ are
+# left untouched. HiDPI, syntax-highlight spans and tooltip disposal are now
+# upstream and need no patches.
 echo "==> pinning NimUI to ${NIMUI_COMMIT:0:8}"
 git -C "$NIMUI" checkout -q --force "$NIMUI_COMMIT"
 git -C "$NIMUI" reset -q --hard "$NIMUI_COMMIT"
 
-echo "==> applying Tabora compatibility patches"
+echo "==> applying Tabora bugfix patches"
 for patch in "$PATCH_DIR"/*.patch; do
   if ! git -C "$NIMUI" apply "$patch"; then
     echo "error: $patch does not apply to ${NIMUI_COMMIT:0:8}" >&2

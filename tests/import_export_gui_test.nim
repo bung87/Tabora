@@ -1,13 +1,13 @@
 ## GUI file-dialog and form flows for CSV/SQL import/export.
 
 import std/[os, strutils]
-import ui/core/[component, screen]
-import ui/components/text_field as uiTextField
-import ui/containers/dialogs/[dialog, dialog_button]
-import ui/containers/menus/menu_item
-import ui/backend/screen_impl
-import ui/backend/embedded_assets
-import ui/backend/file_dialog_hooks
+import nimui/core/[component, screen]
+import nimui/components/text_field as uiTextField
+import nimui/containers/dialogs/[dialog, dialog_button]
+import nimui/containers/menus/menu_item
+import nimui/backend/screen_impl
+import nimui/backend/embedded_assets
+import nimui/backend/file_dialog_hooks
 import ../src/ui/theme
 import ../src/app/application
 import ../src/app/state

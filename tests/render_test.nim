@@ -3,10 +3,10 @@
 
 import std/os
 import pixie
-import ui/core/[component, screen]
-import ui/components/label
-import ui/backend/screen_impl
-import ui/backend/embedded_assets
+import nimui/core/[component, screen]
+import nimui/components/label
+import nimui/backend/screen_impl
+import nimui/backend/embedded_assets
 import ../src/ui/theme
 import ../src/ui/main_window
 import ../src/ui/grid

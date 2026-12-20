@@ -3,13 +3,13 @@
 ## the test catches accidental full-table loads rather than normal jitter.
 
 import std/[os, strutils, times, osproc, math]
-import ui/core/component
-import ui/core/screen
-import ui/containers/table_view
-import ui/containers/scroll_view
-import ui/data/data_source
-import ui/backend/screen_impl
-import ui/backend/embedded_assets
+import nimui/core/component
+import nimui/core/screen
+import nimui/containers/table_view
+import nimui/containers/scroll_view
+import nimui/data/data_source
+import nimui/backend/screen_impl
+import nimui/backend/embedded_assets
 import ../src/database/[types, driver, records]
 import ../src/database/sqlite/driver
 import ../src/ui/theme

@@ -43,11 +43,15 @@ for the database expansion order.
 Requirements: Nim ≥ 2.2, git, Homebrew, SDL3.
 
 ```sh
-scripts/setup.sh                 # pinned NimUI + Pixie stack + HiDPI patch
+scripts/setup.sh                 # pinned NimUI 3c6a85c + Pixie stack + local bugfix patches
 brew install sdl3                # system dependency
 scripts/build.sh
 scripts/run.sh
 ```
+
+NimUI is now a proper package (`src/nimui.nim` umbrella + `src/nimui/…`) and
+Tabora uses the unified `import nimui` API where the umbrella covers the
+components it needs (the rest use `import nimui/<module>`).
 
 To build a self-contained macOS application bundle (resources, app icon and
 `libSDL3.dylib` inside `Contents/`, ad-hoc signed):
@@ -122,9 +126,14 @@ scripts/run_all.sh
 - `tests/large_table_test.nim` — 100,000-row table: page-load latency, RSS stays
   bounded, and the UI page/window realizes only visible rows.
 - `tests/polish_ui_test.nim` — context menus and dismissal, SQL gutter scroll
-  sync, history popup, tab shortcuts and current-statement execution.
+  sync, history popup, tab shortcuts, current-statement execution and Edit-menu
+  undo/redo/cut/copy/paste/select-all commands.
+- `tests/window_lifecycle_test.nim` — window-close guard for uncommitted
+  changes (Save/Revert/Cancel prompt) and rebuilding the UI after a display
+  scale change while preserving database/SQL state.
 - `tests/render_test.nim` — headless render at 1200×800.
-- `tests/render_hidpi_test.nim` — 2× render at 2400×1600 and 1800×1200.
+- `tests/render_hidpi_test.nim` — 2× render at 2400×1600 and 1800×1200 using
+  NimUI's upstream UI scale and `@2x` icon assets.
 
 Native screenshots can be produced without screen-recording permission:
 
@@ -152,10 +161,9 @@ src/database/sqlite/        explicit SQLite C API bindings + driver
 src/ui/main_window.nim      shell, context menus, SQL gutter and view updates
 src/ui/grid.nim             dense TableView construction
 src/ui/dialogs.nim          form/about/help dialogs
-src/ui/theme.nim            Tabora CSS overrides
-src/ui/scale.nim            HiDPI layout/icon scaling
-tests/                      real-database, scale and headless rendering tests
-patches/                    local NimUI compatibility/bugfix patches
+src/ui/theme.nim            Tabora CSS overrides (regular + bold UI font, monospace SQL)
+tests/                      real-database, lifecycle, scale and headless rendering tests
+patches/                    remaining local NimUI bugfix patches for the pinned 3c6a85c
 scripts/package_macos.sh    macOS .app bundle (resources, icon, SDL3)
 ```
 
@@ -175,18 +183,25 @@ Rules kept by the code:
 
 - `Ctrl+O` / `Ctrl+N` open or create a database; `File > Open Database
   Read-Only...` opens without write access; `Ctrl+S` saves, `Ctrl+R` reverts,
-  `Ctrl+W` closes and `Ctrl+Q` exits. `F5` refreshes.
+  `Ctrl+W` closes and `Ctrl+Q` exits. `F5` refreshes. (On macOS the labels show
+  `Cmd+` and NimUI maps Command to the same toolkit modifier.)
 - `Ctrl+1` / `Ctrl+2` / `Ctrl+3` switch between Database Structure, Browse Data
   and Execute SQL.
+- The Edit menu drives the focused text input: Undo, Redo, Cut, Copy, Paste and
+  Select All are enabled/disabled with focus, selection and undo history.
+  Programmatic SQL loads reset the caret and undo history.
 - In Execute SQL, `Ctrl+Enter` runs the selected text if there is a selection,
   otherwise the single statement containing the cursor. `Ctrl+Shift+Enter` or
   `Execute All` runs every statement in the selection/editor as a script, with
   per-statement classification before execution. SQL keywords, strings,
   comments, numbers, parameters and operators are syntax-highlighted as you
-  type. Long-running interactive statements run on a worker thread and show a
-  progress dialog whose Cancel button calls `sqlite3_interrupt`. The `History`
-  button opens the last 20 distinct statements (persisted in the config
-  directory).
+  type through NimUI styled text spans (`setStyleSpans`); the SQL editor and
+  gutter use a monospace font. Long-running interactive statements run on a
+  worker thread and show a progress dialog whose Cancel button calls
+  `sqlite3_interrupt`. The `History` button opens the last 20 distinct
+  statements (persisted in the config directory).
+- Closing the native window with uncommitted changes uses the same
+  Save/Revert/Cancel prompt as File > Exit (`options.onCloseRequest`).
 - Browse data has a per-column filter selector, sort selector (ASC/DESC) and
   free-text filter. Right-click a sidebar table/view/index/trigger for Browse,
   Copy Name, Copy CREATE SQL, Edit/Rename, Add/Rename/Drop Column (tables) and
@@ -206,59 +221,75 @@ Rules kept by the code:
 
 ## HiDPI on macOS/Retina
 
-Upstream NimUI 0.1 always rendered a 1200×800 window into a 1200×800 texture;
-macOS then scaled it to a 2400×1600 backing store, which made text and icons
-blurry. Tabora applies a small, documented local patch
-(`patches/nimui-hidpi.patch`, applied by `scripts/setup.sh`):
+NimUI 3c6a85c handles HiDPI upstream: the SDL3 window is created with
+`WINDOW_HIGH_PIXEL_DENSITY`, the renderer draws at backing-store pixel size,
+mouse coordinates are converted from window points to backing pixels, and one
+UI scale is applied to CSS `px` values, theme variables, XML dimensions, inline
+styles and bitmaps. Tabora sets `options.minWidth/minHeight = 900/600`, sizes
+programmatic dimensions with `px()` from `nimui/styles/composite_style_sheet`,
+and ships `name@2x.png` Oxygen artwork next to each logical icon so NimUI picks
+the 2× file on high-density displays. No HiDPI patch is needed any more.
 
-1. SDL3 window uses `WINDOW_HIGH_PIXEL_DENSITY` and the real backing-store size.
-2. Mouse coordinates are converted from window points to backing pixels.
-3. CSS `px` values and theme variables are scaled by the display scale; Tabora
-   scales its own fixed dimensions and selects 2× Oxygen artwork.
-4. The backend text input keeps its size in sync with the component layout, so
-   its white background cannot paint outside the field (this was the rectangle
-   covering the bottom of the Filter input).
-5. The window minimum is set to 900×600 points.
-6. Grid cells do not word-wrap and clip to their column width; `TextDisplay`
-   honors `wordWrap` while ordinary labels keep wrapping. Combined with the
-   160-character preview in `ui/grid.nim`, this prevents multi-kilobyte JSON
-   values from turning rows into huge wrapped blocks and stalling scrolling.
-7. Virtual scroll contents keep a zero vertical clip offset because their row
-   positions already include the scroll offset. This prevents double-offset
-   rendering and blank viewports while scrolling.
-8. Mouse-wheel events do not reach roots below a modal overlay. Scrollable
-   controls inside the active dialog continue to receive them.
-9. Text inputs invalidate the text-input display pipeline instead of the plain
-   text-display pipeline, so scrollbar changes reach the editor's `scrollTop`.
-10. Clicking a text editor focuses that editor instead of reactivating the
-    previously focused field.
+Grid cells no longer wrap (NimUI clips table cells to one line), and Tabora
+still caps previews at 160 single-line characters for very wide values; the
+full value stays in the database and the Edit Cell dialog. The window minimum is
+enforced by NimUI from the toolkit options.
 
-The scale is detected at startup. Moving the window to a display with a different
-DPI requires restarting the application.
+When the window moves to a display with a different scale, NimUI re-applies the
+theme and calls `options.onScaleChanged`. Tabora re-applies its custom CSS and
+rebuilds the main window at the new scale, preserving the open database, current
+table, SQL editor text/result, active tab and sidebar visibility; open dialogs
+are in-window modals and should be completed/closed before moving displays.
 
 ## Known NimUI limitations
 
-- In-window menu bar, not an OS-native menu bar. NimUI 0.1 exposes no native
-  menu hook, so this remains a documented framework limitation.
-- No SQL syntax highlighting in `textarea` upstream. Tabora carries a local
-  `patches/nimui-text-colors.patch` that adds per-span text colors to the
-  native editor; the SQL editor colors keywords, strings, comments, numbers,
-  parameters and operators as you type.
-- No cell-editing widget in `tableview`; Tabora uses explicit edit dialogs.
+- In-window menu bar, not an OS-native menu bar. NimUI has no native menu hook
+  for the sdl + pixie backend (maintainer response: not planned), so this
+  remains a documented framework limitation.
+- Single native window; dialogs are in-window modals. Multi-window support is
+  planned upstream but needs deeper changes.
 - No column resizing or column reordering APIs in `header`/`tableview`;
   columns use computed starting widths.
-- No accessibility API (roles, labels, VoiceOver/screen-reader bridge).
-- No undo/redo or select-all APIs for text inputs; unsupported Edit menu items
-  are disabled rather than faked.
-- Single native window; dialogs are in-window modals.
-- No close callback; uncommitted changes are protected by SQLite transactions,
-  and the status bar shows when a transaction is pending.
+- No native accessibility API (roles/labels/VoiceOver bridge on sdl + pixie).
+  NimUI's DOM backend emits ARIA attributes, but the native backend does not.
+- Tabora still uses explicit Edit Cell dialogs and a compact `#` column for
+  row numbers. NimUI now supports editable table cells via item-renderer
+  templates and a synchronized row-header widget (`newRowHeader`), so these
+  are Tabora's choices rather than framework limitations.
+
+Local bugfix patches still carried in `patches/` for pinned NimUI `3c6a85c`
+(upstream fixes not yet merged):
+
+- `nimui-focus-dispose.patch` — focus manager retains a disposed focused
+  component; opening a dialog after closing one can SIGSEGV.
+- `nimui-messagebox-close.patch` — `MessageBoxBase` never wires
+  `EventDialogClosed` to `onClosedCallback`, so `messageBox` callbacks do not
+  run.
+- `nimui-menubar-hover.patch` — switching top-level menus can leave a stale
+  `:hover` state on the previous menu button.
+- `nimui-dialog-later-dispose.patch` — guard deferred dialog centering callbacks
+  and double-close after disposal.
+- `nimui-textfield-click.patch` — clicks on an overlapping popup menu/modal
+  are routed to a text field underneath, resetting the caret/selection before
+  Edit-menu Cut/Copy/Paste runs.
+
+These remaining bugs are reported upstream as
+[ghazalialshafi/nimui#2](https://github.com/ghazalialshafi/nimui/issues/2);
+tooltip-dispose ([nimui#1](https://github.com/ghazalialshafi/nimui/issues/1))
+was verified fixed in `3c6a85c` and closed.
+
+Upstream now provides HiDPI scaling, styled text spans / syntax highlighting,
+native bold fonts with a Bold sibling, monospace fallbacks, select-all /
+undo / redo, close-request callbacks, scale-change callbacks and dirty-rectangle
+rendering; the former `nimui-hidpi`, `nimui-text-colors` and
+`nimui-tooltip-dispose` patches were removed.
 
 ## Icons and font
 
 - Oxygen Icons — LGPL-3.0+; see `resources/icons/ATTRIBUTION.md` and
-  `resources/licenses/OXYGEN-COPYING.txt`.
-- Source Sans 3 — SIL OFL 1.1; see `resources/fonts/`.
+  `resources/licenses/OXYGEN-COPYING.txt`. 2× variants are stored as
+  `name@2x.png` next to logical icons for NimUI's HiDPI asset selection.
+- Source Sans 3 Regular + Bold — SIL OFL 1.1; see `resources/fonts/`.
 - NimUI (MIT), Pixie stack (MIT), SDL3 (zlib), SQLite (public domain).
 
 ## License

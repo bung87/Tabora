@@ -12,6 +12,10 @@ Only the icons listed below are redistributed. Files were downloaded from the
 upstream repository at sizes 16, 22, 32, 48 and 128. Some upstream entries are
 symlinks; the target artwork was fetched and stored under a stable local name.
 
+For NimUI's HiDPI asset convention, logical icons in `icons/16`, `icons/22` and
+`icons/48` have `name@2x.png` siblings copied from the corresponding 32, 48 and
+128 pixel artwork. The 2× files are the same KDE Oxygen artwork listed below.
+
 | Local resource | Upstream artwork | Notes |
 |---|---|---|
 | `icons/*/document-open.png` | `actions/document-open.png` | Open database |
@@ -21,12 +25,12 @@ symlinks; the target artwork was fetched and stored under a stable local name.
 | `icons/*/document-revert.png` | `actions/document-revert.png` | Revert changes |
 | `icons/16/document-open-recent.png` | `actions/document-open-recent.png` | Recent databases |
 | `icons/16/application-exit.png` | `actions/application-exit.png` | Exit |
-| `icons/16/edit-undo.png` | `actions/edit-undo.png` | Edit menu (disabled) |
-| `icons/16/edit-redo.png` | `actions/edit-redo.png` | Edit menu (disabled) |
-| `icons/16/edit-cut.png` | `actions/edit-cut.png` | Edit menu (disabled) |
-| `icons/16/edit-copy.png` | `actions/edit-copy.png` | Edit menu (disabled) |
-| `icons/16/edit-paste.png` | `actions/edit-paste.png` | Edit menu (disabled) |
-| `icons/16/edit-select-all.png` | `actions/edit-select-all.png` | Edit menu (disabled) |
+| `icons/16/edit-undo.png` | `actions/edit-undo.png` | Edit menu: Undo |
+| `icons/16/edit-redo.png` | `actions/edit-redo.png` | Edit menu: Redo |
+| `icons/16/edit-cut.png` | `actions/edit-cut.png` | Edit menu: Cut |
+| `icons/16/edit-copy.png` | `actions/edit-copy.png` | Edit menu: Copy / context menu Copy |
+| `icons/16/edit-paste.png` | `actions/edit-paste.png` | Edit menu: Paste |
+| `icons/16/edit-select-all.png` | `actions/edit-select-all.png` | Edit menu: Select All |
 | `icons/16/view-list-details.png` | `actions/view-list-details.png` | Database Structure |
 | `icons/16/view-form-table.png` | `actions/view-form-table.png` | Browse Data / tables |
 | `icons/16/view-list-text.png` | `actions/view-list-text.png` | Views |

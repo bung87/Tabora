@@ -1,7 +1,7 @@
 ## Small constructors used by Tabora's view models. NimUI's explorer keeps
 ## similar helpers in its example code; they are not part of the toolkit.
 
-import ui/util/variant
+import nimui/util/variant
 
 proc v*(s: string): Variant = toVariant(s)
 proc v*(i: int): Variant = toVariant(i)

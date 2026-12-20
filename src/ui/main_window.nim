@@ -2,28 +2,32 @@
 ## it never talks to SQLite and never constructs SQL.
 
 import std/[options, wordwrap, os, strutils, unicode, math]
-import ui/core/component
-import ui/core/screen
-import ui/call_later
-import ui/runtime_component_builder
-import ui/containers/[tab_view, tree_view, tree_view_node, table_view, vbox, hbox, box, splitter, scroll_view]
-import ui/layouts/vertical_virtual_layout
-import ui/components/[button, label, image, text_field, text_area, drop_down, vertical_scroll]
-import ui/components/column
-import ui/data/data_source
-import ui/containers/menus/[menu_bar, menu, menu_item, menu_separator]
-import ui/containers/dialogs/dialogs
-import ui/containers/dialogs/dialog_button
-import ui/backend/message_box_base
-import ui/backend/text_input_hooks
-import ui/events/mouse_event
-import ui/events/ui_event
-import ui/events/keyboard_event
-import ui/events/scroll_event
-import ui/util/variant
+import nimui/core/component
+import nimui/core/screen
+import nimui/call_later
+import nimui/runtime_component_builder
+import nimui/containers/[tab_view, tree_view, tree_view_node, table_view, vbox, hbox, box, splitter, scroll_view]
+import nimui/layouts/vertical_virtual_layout
+import nimui/components/[button, label, image, text_field, text_area, drop_down, vertical_scroll]
+import nimui/components/text_styling
+import nimui/components/text_edit_commands
+import nimui/components/column
+import nimui/data/data_source
+import nimui/containers/menus/[menu_bar, menu, menu_item, menu_separator]
+import nimui/containers/dialogs/dialogs
+import nimui/containers/dialogs/dialog_button
+import nimui/backend/message_box_base
+import nimui/backend/text_input_hooks
+from nimui/backend/text_field import clearHistory, hasSelection, selectedText,
+                                    insertText, readOnly, multiline, resetSelection
+import nimui/events/mouse_event
+import nimui/events/ui_event
+import nimui/events/keyboard_event
+import nimui/events/scroll_event
+import nimui/focus/focus_manager as focusManager
+import nimui/util/variant
 import ./variant_helpers
 import ./grid
-import ./scale
 import ../app/sql_highlight
 
 type
@@ -168,6 +172,20 @@ type
     sidebarVisible: bool
     popupMenu: Menu
     sqlHistory: seq[string]
+    editMouseDownCb {.cursor.}: proc(e: MouseEvent) {.closure.}
+    editMouseUpCb {.cursor.}: proc(e: MouseEvent) {.closure.}
+    editKeyDownCb {.cursor.}: proc(e: KeyboardEvent) {.closure.}
+    editKeyUpCb {.cursor.}: proc(e: KeyboardEvent) {.closure.}
+    shortcutKeyDownCb {.cursor.}: proc(e: KeyboardEvent) {.closure.}
+    contextMouseUpCb {.cursor.}: proc(e: MouseEvent) {.closure.}
+
+proc localizedLayout(xml: string): string =
+  ## NimUI's SDL backend maps the macOS Command key to the toolkit Ctrl flag;
+  ## show Cmd in shortcut labels on macOS to match what users press.
+  when defined(macosx):
+    result = xml.replace("Ctrl+", "Cmd+")
+  else:
+    result = xml
 
 const MainLayout = """
 <vbox width="100%" height="100%" style="spacing:0;padding:0;" styleName="app-shell">
@@ -346,7 +364,7 @@ proc hasOpenDialog(): bool =
   false
 
 proc makeRecentMenuItem(w: MainWindow, index: int, path: string): MenuItem =
-  result = newMenuItem(extractFilename(path), v(scaledIcon("icons/16/sqlite.png")))
+  result = newMenuItem(extractFilename(path), v("icons/16/sqlite.png"))
   result.id = "recent" & $index
   result.behaviours.set("tooltip", v(path))
   result.registerEvent(EventClick, proc(e: MouseEvent) =
@@ -355,7 +373,7 @@ proc makeRecentMenuItem(w: MainWindow, index: int, path: string): MenuItem =
 proc buildRecentMenu(w: MainWindow) =
   w.recentMenu.removeAllComponents()
   if w.recentPaths.len == 0:
-    let empty = newMenuItem("No recent databases", v(scaledIcon("icons/16/document-open-recent.png")))
+    let empty = newMenuItem("No recent databases", v("icons/16/document-open-recent.png"))
     empty.id = "recentEmpty"
     empty.disabled = true
     discard w.recentMenu.addComponent(empty)
@@ -363,7 +381,7 @@ proc buildRecentMenu(w: MainWindow) =
   for i, path in w.recentPaths:
     discard w.recentMenu.addComponent(makeRecentMenuItem(w, i, path))
   discard w.recentMenu.addComponent(newMenuSeparator())
-  let clearItem = newMenuItem("Clear Recent Databases", v(scaledIcon("icons/16/edit-clear.png")))
+  let clearItem = newMenuItem("Clear Recent Databases", v("icons/16/edit-clear.png"))
   clearItem.id = "recentClear"
   clearItem.registerEvent(EventClick, proc(e: MouseEvent) =
     if not w.actions.onClearRecent.isNil: w.actions.onClearRecent())
@@ -411,7 +429,7 @@ proc showPopupMenu*(w: MainWindow, x, y: float, items: seq[PopupItem]): Menu =
     if item.separator:
       discard menu.addComponent(newMenuSeparator())
       continue
-    let icon = if item.icon.len > 0: v(scaledIcon(item.icon)) else: newVariant()
+    let icon = if item.icon.len > 0: v(item.icon) else: newVariant()
     let mi = newMenuItem(item.text, icon, item.shortcut)
     if item.id.len > 0: mi.id = item.id
     mi.disabled = item.disabled
@@ -579,9 +597,95 @@ proc showGridContextMenu(w: MainWindow, row, col: int, x, y: float) =
     icon: "icons/16/edit-copy.png", action: proc() = setClipboard(cellValue))
   discard w.showPopupMenu(x, y, items)
 
+proc focusedTextComponent(): Component =
+  let focused = focusManager.instance().focus
+  if not focused.isNil and not focused.isDisposed and focused.hasTextInput():
+    focused
+  else:
+    nil
+
+proc clearSqlEditorHistory(w: MainWindow) =
+  ## Loading a document programmatically is not a user edit: don't leave the
+  ## old document in the undo stack (NimUI's TextField history).
+  if w.sqlEditor.isNil or not w.sqlEditor.hasTextInput(): return
+  let tf = w.sqlEditor.getTextInput().tf
+  if not tf.isNil: clearHistory(tf)
+
+proc setSqlEditorText(w: MainWindow, text: string) =
+  w.sqlEditor.text = text
+  if w.sqlEditor.hasTextInput():
+    let ti = w.sqlEditor.getTextInput()
+    ti.text = text
+    ti.validateComponent()
+    let tf = ti.tf
+    if not tf.isNil:
+      resetSelection(tf)
+      ti.caretIndex = 0
+    w.clearSqlEditorHistory()
+
+proc updateEditActions(w: MainWindow) =
+  let focused = focusedTextComponent()
+  let active = not focused.isNil and not focused.disabled
+  var hasSel = false
+  var editable = false
+  if active:
+    let tf = focused.getTextInput().tf
+    if not tf.isNil:
+      hasSel = hasSelection(tf)
+      editable = not readOnly(tf)
+  w.setDisabled("miUndo", not (active and canUndo(focused)))
+  w.setDisabled("miRedo", not (active and canRedo(focused)))
+  w.setDisabled("miCut", not (active and editable and hasSel))
+  w.setDisabled("miCopy", not (active and hasSel))
+  w.setDisabled("miPaste", not (active and editable))
+  w.setDisabled("miSelectAll", not active)
+
+proc editUndo(w: MainWindow) =
+  let focused = focusedTextComponent()
+  if not focused.isNil and not focused.disabled: undo(focused)
+  w.updateEditActions()
+
+proc editRedo(w: MainWindow) =
+  let focused = focusedTextComponent()
+  if not focused.isNil and not focused.disabled: redo(focused)
+  w.updateEditActions()
+
+proc editCut(w: MainWindow) =
+  let focused = focusedTextComponent()
+  if not focused.isNil and not focused.disabled and focused.hasTextInput():
+    let tf = focused.getTextInput().tf
+    if not tf.isNil and not readOnly(tf) and hasSelection(tf):
+      setClipboard(selectedText(tf))
+      insertText(tf, "")
+  w.updateEditActions()
+
+proc editCopy(w: MainWindow) =
+  let focused = focusedTextComponent()
+  if not focused.isNil and not focused.disabled and focused.hasTextInput():
+    let tf = focused.getTextInput().tf
+    if not tf.isNil and hasSelection(tf):
+      setClipboard(selectedText(tf))
+  w.updateEditActions()
+
+proc editPaste(w: MainWindow) =
+  let focused = focusedTextComponent()
+  if not focused.isNil and not focused.disabled and focused.hasTextInput():
+    let tf = focused.getTextInput().tf
+    if not tf.isNil and not readOnly(tf):
+      var pasted = getClipboard()
+      if not multiline(tf):
+        pasted = pasted.replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
+      if pasted.len > 0: insertText(tf, pasted)
+  w.updateEditActions()
+
+proc editSelectAll(w: MainWindow) =
+  let focused = focusedTextComponent()
+  if not focused.isNil and not focused.disabled: selectAll(focused)
+  w.updateEditActions()
+
 proc newMainWindow*(actions: WindowActions): MainWindow =
   result = MainWindow(actions: actions, sidebarVisible: true)
-  result.root = fromString(scaleUiXml(MainLayout))
+  result.root = fromString(localizedLayout(MainLayout))
   if result.root.isNil:
     raise newException(ValueError, "Could not build the Tabora main window")
 
@@ -622,8 +726,8 @@ proc newMainWindow*(actions: WindowActions): MainWindow =
   w.statusRecords = require[Label](w.root, "statusRecords")
   w.statusModified = require[Label](w.root, "statusModified")
 
-  w.sqlEditor.text = "-- Open a database, then write SQL here.\n" &
-                     "-- Ctrl+Enter executes one statement at a time.\n"
+  w.setSqlEditorText("-- Open a database, then write SQL here.\n" &
+                     "-- Ctrl+Enter executes one statement at a time.\n")
 
   w.setDisabled("tbSave", true)
   w.setDisabled("tbRevert", true)
@@ -670,6 +774,12 @@ proc newMainWindow*(actions: WindowActions): MainWindow =
   w.onClick("miSave", proc() = actions.onSaveChanges())
   w.onClick("miRevert", proc() = actions.onRevertChanges())
   w.onClick("miExit", proc() = actions.onExit())
+  w.onClick("miUndo", proc() = w.editUndo())
+  w.onClick("miRedo", proc() = w.editRedo())
+  w.onClick("miCut", proc() = w.editCut())
+  w.onClick("miCopy", proc() = w.editCopy())
+  w.onClick("miPaste", proc() = w.editPaste())
+  w.onClick("miSelectAll", proc() = w.editSelectAll())
   w.onClick("miViewStructure", proc() = actions.onViewStructure())
   w.onClick("miViewBrowse", proc() = actions.onViewBrowse())
   w.onClick("miViewSql", proc() = actions.onViewSql())
@@ -713,7 +823,9 @@ proc newMainWindow*(actions: WindowActions): MainWindow =
   w.onClick("browseCellSetNull", proc() = actions.onBrowseCellSetNull())
   w.onClick("sqlExecute", proc() = actions.onRunSql())
   w.onClick("sqlExecuteAll", proc() = actions.onRunSqlScript())
-  w.onClick("sqlClear", proc() = w.sqlEditor.text = "")
+  w.onClick("sqlClear", proc() =
+    w.setSqlEditorText("")
+    w.updateEditActions())
   w.onClick("sqlHistory", proc() = w.showSqlHistoryMenu())
 
   w.browseTable.registerEvent(EventChange, proc(e: UIEvent) =
@@ -739,9 +851,31 @@ proc newMainWindow*(actions: WindowActions): MainWindow =
 
   w.sqlEditor.registerEvent(EventChange, proc(e: UIEvent) =
     w.refreshSqlGutter()
-    w.refreshSqlHighlight())
+    w.refreshSqlHighlight()
+    w.updateEditActions())
   w.refreshSqlGutter()
   w.refreshSqlHighlight()
+  w.updateEditActions()
+
+  # Keep Edit menu availability in sync with the focused text input. Screen
+  # mouse/key dispatch happens before component focus handling, so defer the
+  # refresh to the next pump.
+  w.editMouseDownCb = proc(e: MouseEvent) =
+    callLater(proc() =
+      if not w.root.isNil and not w.root.isDisposed: w.updateEditActions())
+  w.editMouseUpCb = proc(e: MouseEvent) =
+    callLater(proc() =
+      if not w.root.isNil and not w.root.isDisposed: w.updateEditActions())
+  w.editKeyDownCb = proc(e: KeyboardEvent) =
+    callLater(proc() =
+      if not w.root.isNil and not w.root.isDisposed: w.updateEditActions())
+  w.editKeyUpCb = proc(e: KeyboardEvent) =
+    callLater(proc() =
+      if not w.root.isNil and not w.root.isDisposed: w.updateEditActions())
+  screen.instance().registerEvent(EventMouseDown, w.editMouseDownCb)
+  screen.instance().registerEvent(EventMouseUp, w.editMouseUpCb)
+  screen.instance().registerEvent(EventKeyDown, w.editKeyDownCb)
+  screen.instance().registerEvent(EventKeyUp, w.editKeyUpCb)
 
   w.dbTree.registerEvent(EventChange, proc(e: UIEvent) =
     if w.updatingUi: return
@@ -753,7 +887,7 @@ proc newMainWindow*(actions: WindowActions): MainWindow =
       if not w.actions.onTableSelected.isNil: w.actions.onTableSelected(name))
 
   # Global keyboard shortcuts. These mirror the shortcut labels in the menus.
-  screen.instance().registerEvent(EventKeyDown, proc(e: KeyboardEvent) =
+  w.shortcutKeyDownCb = proc(e: KeyboardEvent) =
     if hasOpenDialog(): return
     if e.keyCode == 116: # F5
       if not actions.onRefresh.isNil: actions.onRefresh()
@@ -784,10 +918,11 @@ proc newMainWindow*(actions: WindowActions): MainWindow =
           actions.onRunSqlScript()
         elif not actions.onRunSql.isNil:
           actions.onRunSql()
-    else: discard)
+    else: discard
+  screen.instance().registerEvent(EventKeyDown, w.shortcutKeyDownCb)
 
   # Right-click context menus for sidebar nodes and browse grid cells.
-  screen.instance().registerEvent(EventRightMouseUp, proc(e: MouseEvent) =
+  w.contextMouseUpCb = proc(e: MouseEvent) =
     if hasOpenDialog(): return
     if not w.popupMenu.isNil and w.popupMenu.hitTest(e.screenX, e.screenY): return
     let node = w.sidebarNodeAt(e.screenX, e.screenY)
@@ -798,7 +933,8 @@ proc newMainWindow*(actions: WindowActions): MainWindow =
       let row = w.gridRowAt(e.screenX, e.screenY)
       let col = w.columnAt(e.screenX, e.screenY)
       if row >= 0 and col >= 0:
-        w.showGridContextMenu(row, col, e.screenX, e.screenY))
+        w.showGridContextMenu(row, col, e.screenX, e.screenY)
+  screen.instance().registerEvent(EventRightMouseUp, w.contextMouseUpCb)
 
   w.setSidebar(SidebarModel(databaseLabel: "Database"))
   w.showStructureEmpty()
@@ -808,6 +944,28 @@ proc newMainWindow*(actions: WindowActions): MainWindow =
   w.buildRecentMenu()
 
 proc rootComponent*(w: MainWindow): Component = w.root
+
+proc disposeMainWindow*(w: MainWindow) =
+  ## Detach a main window built by newMainWindow (used when rebuilding the UI
+  ## after a display-scale change). Screen-level callbacks must not stay bound
+  ## to the disposed window.
+  if w.isNil: return
+  if not w.editMouseDownCb.isNil:
+    screen.instance().unregisterEvent(EventMouseDown, w.editMouseDownCb)
+  if not w.editMouseUpCb.isNil:
+    screen.instance().unregisterEvent(EventMouseUp, w.editMouseUpCb)
+  if not w.editKeyDownCb.isNil:
+    screen.instance().unregisterEvent(EventKeyDown, w.editKeyDownCb)
+  if not w.editKeyUpCb.isNil:
+    screen.instance().unregisterEvent(EventKeyUp, w.editKeyUpCb)
+  if not w.shortcutKeyDownCb.isNil:
+    screen.instance().unregisterEvent(EventKeyDown, w.shortcutKeyDownCb)
+  if not w.contextMouseUpCb.isNil:
+    screen.instance().unregisterEvent(EventRightMouseUp, w.contextMouseUpCb)
+  w.hidePopupMenu()
+  if not w.root.isNil:
+    discard screen.instance().removeComponent(w.root, dispose = true)
+    w.root = nil
 
 proc setSidebarTitle*(w: MainWindow, text: string) =
   w.sidebarTitle.text = text
@@ -843,25 +1001,25 @@ proc setSidebar*(w: MainWindow, model: SidebarModel) =
       "name": v(model.databaseLabel),
       "kind": v("root"),
       "tableName": v(""),
-      "icon": v(scaledIcon("icons/16/sqlite.png"))
+      "icon": v("icons/16/sqlite.png")
     }))
     w.dbRootNode.expanded = true
 
     w.tablesNode = w.dbRootNode.addNode(obj({
       "text": v("Tables"), "name": v("Tables"), "kind": v("group"),
-      "tableName": v(""), "icon": v(scaledIcon("icons/16/view-form-table.png"))
+      "tableName": v(""), "icon": v("icons/16/view-form-table.png")
     }))
     w.viewsNode = w.dbRootNode.addNode(obj({
       "text": v("Views"), "name": v("Views"), "kind": v("group"),
-      "tableName": v(""), "icon": v(scaledIcon("icons/16/view-list-text.png"))
+      "tableName": v(""), "icon": v("icons/16/view-list-text.png")
     }))
     w.indexesNode = w.dbRootNode.addNode(obj({
       "text": v("Indexes"), "name": v("Indexes"), "kind": v("group"),
-      "tableName": v(""), "icon": v(scaledIcon("icons/16/index.png"))
+      "tableName": v(""), "icon": v("icons/16/index.png")
     }))
     w.triggersNode = w.dbRootNode.addNode(obj({
       "text": v("Triggers"), "name": v("Triggers"), "kind": v("group"),
-      "tableName": v(""), "icon": v(scaledIcon("icons/16/trigger.png"))
+      "tableName": v(""), "icon": v("icons/16/trigger.png")
     }))
 
     addNodes(w.tablesNode, model.tables)
@@ -1254,11 +1412,11 @@ proc updateSqlGutter(w: MainWindow) =
 proc refreshSqlHighlight(w: MainWindow) =
   if w.sqlEditor.isNil: return
   let text = w.sqlEditor.text
-  var spans: seq[TextColorSpan]
+  var spans: seq[TextSpan]
   for token in highlightSql(text):
-    spans.add TextColorSpan(start: token.start, finish: token.finish,
-                            rgb: sqlHighlightRgb(token.kind))
-  w.sqlEditor.setColorSpans(spans)
+    spans.add newSpan(token.start, token.finish - token.start,
+                      sqlHighlightRgb(token.kind))
+  w.sqlEditor.setStyleSpans(spans)
 
 proc refreshSqlGutter(w: MainWindow) =
   if w.sqlEditor.isNil or w.sqlGutter.isNil: return
@@ -1273,9 +1431,10 @@ proc refreshSqlGutter(w: MainWindow) =
 
 proc sqlText*(w: MainWindow): string = w.sqlEditor.text
 proc setSqlText*(w: MainWindow, text: string) =
-  w.sqlEditor.text = text
+  w.setSqlEditorText(text)
   w.refreshSqlGutter()
   w.refreshSqlHighlight()
+  w.updateEditActions()
 
 proc sqlCaretIndex*(w: MainWindow): int =
   if w.sqlEditor.hasTextInput(): w.sqlEditor.getTextInput().caretIndex else: 0

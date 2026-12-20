@@ -1,8 +1,6 @@
-diff --git a/src/ui/backend/dialog_base.nim b/src/ui/backend/dialog_base.nim
-index fb30e1a..8078a88 100644
---- a/src/ui/backend/dialog_base.nim
-+++ b/src/ui/backend/dialog_base.nim
-@@ -237,8 +237,10 @@ proc showDialog*(self: DialogBase, modal: bool = true) =
+--- a/src/nimui/backend/dialog_base.nim
++++ b/src/nimui/backend/dialog_base.nim
+@@ -237,8 +237,10 @@
    if self.centerDialog: self.centerDialogComponent()
    let selfRef = self
    callLater(proc() =
@@ -13,7 +11,7 @@ index fb30e1a..8078a88 100644
        if selfRef.centerDialog: selfRef.centerDialogComponent()
        selfRef.forcedLeft = none(float)
        selfRef.forcedTop = none(float)
-@@ -263,7 +265,7 @@ proc hideDialog*(self: DialogBase, button: DialogButton) =
+@@ -263,7 +265,7 @@
    self.selectedButton = button
    let selfRef = self
    proc finish(valid: bool) =

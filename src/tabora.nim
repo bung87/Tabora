@@ -2,16 +2,14 @@
 
 import std/os
 import pixie
-import ui/core/screen
-import ui/styles/composite_style_sheet
-import ui/backend/app_impl
-import ui/backend/embedded_assets
-import ui/theme
-import ui/scale
-import ui/util/timer
+import nimui
+import nimui/backend/embedded_assets
+import nimui/styles/composite_style_sheet
+import nimui/util/timer
+import ./ui/theme
 import app/application
 import app/state
-import ui/main_window
+import ./ui/main_window
 
 const ProjectRoot = currentSourcePath().parentDir().parentDir()
 
@@ -40,23 +38,23 @@ let app = newAppImpl()
 app.options.title = "Tabora"
 app.options.width = 1200
 app.options.height = 800
+app.options.minWidth = 900
+app.options.minHeight = 600
 app.init(proc() =
   addResourceRoots()
-  # The SDL patch makes screen.width the real backing-store pixel width, while
-  # app.options.width is the window's point width. Their ratio is the UI scale
-  # that keeps 13 px text at 13 points and renders it at native resolution.
-  var scale = 1.0
-  let scr = screen.instance()
-  if app.options.width > 0 and scr.width > 0:
-    scale = scr.width / float(app.options.width)
-  scale = clamp(scale, 1.0, 4.0)
+  # NimUI detects the backing-store scale, applies it to CSS/XML/bitmaps and
+  # keeps screen.width/height in backing pixels; Tabora's own code uses px()
+  # and @2x assets from the same scale.
   if getEnv("TABORA_DEBUG").len > 0:
-    echo "Tabora UI scale: ", scale, "  screen: ", scr.width, "x", scr.height,
+    let scr = screen.instance()
+    echo "Tabora UI scale: ", uiScale(), "  screen: ", scr.width, "x", scr.height,
          "  window: ", app.options.width, "x", app.options.height
-  setUiScale(scale)
-  setStyleScale(scale)
   applyTaboraTheme()
   let tabora = newTaboraApp(proc() = app.exit())
+  app.options.onCloseRequest = proc(): bool = tabora.requestWindowClose()
+  app.options.onScaleChanged = proc(oldScale, newScale: float) =
+    applyTaboraTheme()
+    tabora.rebuildWindowForScale()
   tabora.install()
   let demo = getEnv("TABORA_DEMO_DB")
   if demo.len > 0:

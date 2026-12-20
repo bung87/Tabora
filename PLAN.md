@@ -1,8 +1,10 @@
 # Tabora — Implementation Plan
 
 Status: **Phase 1 verified; SQLite MVP and Milestone 5 polish implemented.**
-libSQL, DuckDB and Turso are planned but **not implemented or claimed** yet.
-See `ROADMAP.md` for the database expansion order.
+Updated to NimUI `3c6a85c` (proper `nimui` package layout with unified `import nimui`,
+upstream HiDPI, styled text spans, bold fonts, text edit commands, close/scale hooks
+and dirty-rectangle rendering). libSQL, DuckDB and Turso are planned but **not
+implemented or claimed** yet. See `ROADMAP.md` for the database expansion order.
 
 Tabora is a native desktop database browser/editor built with **NimUI** (Nim port of HaxeUI).
 Rendering is SDL3 + Pixie (CPU raster). It is not a web app and has no browser UI.
@@ -15,19 +17,21 @@ Rendering is SDL3 + Pixie (CPU raster). It is not a web app and has no browser U
 
 | Item | Result |
 |---|---|
-| Repository inspected | `ghazalialshafi/nimui` at commit `cb8db94` (`v0.1.0-pre`, 2026-12-14) |
+| Repository inspected | `ghazalialshafi/nimui` at commit `3c6a85c` (improvements over `cb8db94`, 2026-12-20) |
 | Nim version | 2.2.12 (arm64) |
 | Native dependencies | Pixie stack pinned by `tools/setup_deps.sh`; SDL3 3.4.22 installed via Homebrew |
-| macOS arm64 build | **Passed**: `nim c -d:release --noNimblePath examples/hello/hello.nim` |
-| Native window | **Passed**: the hello window started and stayed in the SDL event loop |
-| HiDPI/Retina | Upstream NimUI 0.1 does not scale CSS/layout for backing pixels. A documented local patch adds high-density SDL windows, backing-pixel mouse mapping, CSS/UI scaling, 2× icons and a text-input size sync. Verified at 2× on macOS (screen 2400×1600 for a 1200×800-point window). |
+| macOS arm64 build | **Passed**: Tabora builds with `import nimui` and `--noNimblePath` |
+| Native window | **Passed**: 1200×800 window with scale detection, minimum 900×600, close hook |
+| HiDPI/Retina | **Upstream**: high-density SDL window, backing-pixel renderer and mouse mapping, UI scale for CSS/theme/XML/bitmaps, `@2x` asset convention, scale-change callback. Verified at 2× on macOS (screen 2400×1600 for a 1200×800-point window). |
 | Headless rendering | **Passed**: Pixie `renderScreen` renders the component tree without a window |
 | Platform status in upstream | Only Linux x64 is listed as tested by upstream; macOS was verified for this project. Windows remains unverified. |
 
 Build notes:
 
-- NimUI is not yet installable with Nimble. It is vendored under `.deps/nimui` and pinned by
-  `scripts/setup.sh`.
+- NimUI is laid out as a Nimble package (`nimui.nimble`, `src/nimui.nim` umbrella and
+  `src/nimui/…`). Tabora vendors it under `.deps/nimui` (pinned by `scripts/setup.sh`)
+  and configures `--path` to `.deps/nimui/src`; application code uses `import nimui` where
+  the umbrella covers the components and `import nimui/<module>` for the rest.
 - The native binary loads `libSDL3.dylib` / `libSDL3.so` / `SDL3.dll` at runtime.
   On macOS: `DYLD_LIBRARY_PATH=/opt/homebrew/lib` unless SDL3 is in a system loader path.
 - Compile with `--noNimblePath` and `-mm:arc`, as required by NimUI.
@@ -40,61 +44,59 @@ Build notes:
 - Components: `menubar` / `menu` / `menuitem`, toolbar-style buttons with `icon` and `tooltip`,
   `tabview`, `treeview`, `tableview`, `textfield`, `textarea`, `dropdown`, `checkbox`,
   `dialog`, `messagebox`, `label`, `image`, `progress`, `rule`.
-- `tableview` is virtualised, supports columns, sorting, selection, horizontal/vertical scrolling.
+- `tableview` is virtualised, supports columns, sorting, selection, horizontal/vertical scrolling,
+  editable cells via item-renderer templates (`EventItemComponentChangeEvent`) and a synchronized
+  `newRowHeader` widget for row numbers.
 - `treeview` supports expand/collapse, icons, node selection and programmatic nodes.
 - `splitter` supports a resizable horizontal sidebar.
 - Native file dialogs via SDL3 (`requestFileDialog`), including open/save filters.
-- SVG and PNG decode through Pixie; Oxygen PNG artwork works unchanged.
-- Tooltips through the `tooltip` property.
+- SVG and PNG decode through Pixie; Oxygen PNG artwork works unchanged, with `name@2x.png`
+  selection on HiDPI displays.
+- Tooltips through the `tooltip` property; disposed components are cleaned from the tooltip
+  manager via the component dispose hook.
 - Keyboard events on components; text fields handle editing, selection and clipboard shortcuts.
+  `text_edit_commands` exposes `selectAll`, `undo`, `redo`, `canUndo`, `canRedo`; bounded undo
+  history (200 steps) and Ctrl/Cmd+Z/Y/Shift+Z work while focused. `clearHistory` resets it after
+  programmatic loads.
+- Styled text spans for syntax highlighting (`setStyleSpans` / `TextSpan`; SQL via Tabora's
+  tokenizer, built-in lexer for nim/xml/css/json).
+- Native font support includes a bold face when `Foo-Bold.ttf` sits next to `Foo-Regular.ttf`,
+  Roboto Regular/Bold as embedded defaults, and system monospace fallbacks for `monospace`.
+- `AppImpl` options expose `minWidth/minHeight`, `onCloseRequest` (veto close for unsaved changes),
+  `onScaleChanged (oldScale, newScale)` and `scaleX/scaleY` override; dirty-rectangle rendering
+  tracks changed components and skips unchanged frames.
 - Native `MessageBox` for errors, confirmations and information.
 
 ### 1.3 NimUI limitations relevant to Tabora
 
-These are framework limitations, not hidden by Tabora:
+These are framework limitations in NimUI `3c6a85c`, not hidden by Tabora:
 
-1. **No native menu bar.** `menubar` is an in-window component. It looks like a desktop menu bar
-   and opens real popup menus, but it is not an OS menu bar.
-2. **No syntax highlighting in `textarea` upstream.** Tabora's local
-   `patches/nimui-text-colors.patch` adds rune-indexed color spans to the pixie
-   editor; `src/app/sql_highlight.nim` tokenizes SQL and the Execute SQL editor
-   colors keywords, strings, comments, numbers, parameters and operators.
-3. **No built-in cell editing in `tableview`.** Cells are labels. Tabora implements explicit
-   edit dialogs and parameterized `UPDATE` statements instead.
-4. **No row header widget.** The browse grid uses a synthetic `#` column for row numbers.
-5. **No undo/redo or select-all API** for text inputs. Edit-menu items that need these APIs are
-   disabled rather than faked. Native text fields still support Ctrl/Cmd+C/X/V/A while focused.
-6. **Native font support is limited.** Pixie has no bold face and NimUI ships a proprietary Arial
-   file. Tabora bundles a freely licensed UI font and uses a single regular weight.
-7. **Only one window** in the SDL backend; dialogs are in-window modal components.
-8. **Whole-window redraw while animating.** Tabora avoids decorative animation.
-9. **No nimble package.** The app carries a pinned NimUI checkout and local path config.
-10. **No close hook.** Unsaved edits are protected by an explicit transaction; exiting the process
-    makes SQLite roll it back. Tabora shows the uncommitted state in the status bar.
-11. **No upstream HiDPI/layout scale.** NimUI rendered logical pixels at 1×; macOS then scaled the
-    window, making text blurry. Tabora carries a small compatibility patch
-    (`patches/nimui-hidpi.patch`) that adds backing-store sizing, scaled CSS/theme values,
-    mouse-coordinate conversion, 2× icons and a minimum window size. The backend text input
-    also had a stale default 200×100 editor size that painted a white rectangle outside the
-    Filter field; the patch keeps its size in sync with the component layout.
-12. **No built-in single-line/clipped grid cells.** TableView's default labels wrapped long
-    values into multi-line rows; a real 8,556-row database with 1–9 KB JSON documents in
-    `_json` froze while scrolling at offset 1000. Tabora truncates grid previews to 160
-    characters and the compatibility patch makes grid cells non-wrapping and clipped to
-    their column width (ordinary labels still wrap). Full values remain in the app state
-    and the Edit Cell dialog.
-13. **No dynamic DPI migration.** The scale is chosen at startup; moving the window between
-    displays with different pixel densities requires a restart.
-14. **No column resizing or column reordering** in `header`/`tableview`. Columns use computed
-    starting widths; changing this requires upstream support or replacing the grid component.
-15. **No accessibility API** (roles, labels, screen-reader/VoiceOver bridge). Labels and tooltips
-    are visible and keyboard shortcuts cover the main actions, but a native accessibility pass is
-    blocked on NimUI support.
+1. **No native menu bar.** `menubar` is an in-window component. The sdl + pixie backend has no OS
+   menu hook; the maintainer stated native menus are not planned for that backend.
+2. **Single native window.** Dialogs are in-window modals; upstream multi-window support is
+   planned but requires deeper changes.
+3. **No column resizing or column reordering** in `header`/`tableview`. Columns use computed
+   starting widths; changing this requires upstream support or replacing the grid component.
+4. **No native accessibility API** (roles, labels, screen-reader/VoiceOver bridge) for sdl + pixie.
+   The DOM backend emits ARIA metadata, but the native backend has no equivalent. Labels and
+   tooltips are visible and keyboard shortcuts cover the main actions, but a native accessibility
+   pass is blocked on NimUI native support.
+5. **No italic face** in the native Pixie renderer (bold is supported via a Bold sibling font).
+6. **Animated whole-window frames** still redraw when an animation is active; steady-state frames
+   use dirty rectangles. Tabora avoids decorative animation.
+
+Previously listed limitations that are gone in `3c6a85c`: no syntax highlighting in `textarea`,
+no cell editing/row headers, no undo/redo/select-all, no bold font, no close hook, no HiDPI or
+dynamic DPI migration, no package/unified import, no single-line/clipped table cells, and no
+tooltip-dispose safety. Tabora still uses explicit Edit Cell dialogs and a compact `#` column
+by choice (full-value transaction editing), rather than inline cell editors/row header.
 
 ### 1.4 Dependencies and licenses
 
-- NimUI: MIT; port of HaxeUI (MIT). Local documented patches in `patches/` cover HiDPI/text
-  layout, menu hover, tooltip/focus disposal, message-box close callbacks and related fixes.
+- NimUI: MIT; port of HaxeUI (MIT). Tabora pins `3c6a85c` and carries only the remaining
+  local bugfix patches in `patches/` (focus disposal, message-box close bridge, menu-bar hover,
+  dialog deferred-dispose guards, and text-field click routing around overlapping popups).
+  HiDPI, text-colors/syntax highlighting and tooltip disposal are upstream and no longer patched.
 - Pixie stack: MIT (fetched by NimUI's setup script).
 - SDL3: zlib. Linked dynamically as a system dependency in development builds; the macOS
   `.app` bundle script copies `libSDL3.dylib` and its license into the bundle.
@@ -155,13 +157,12 @@ src/
       raw.nim                   explicit SQLite C API bindings
       driver.nim                SQLite driver: open/query/schema/transactions
   ui/
-    main_window.nim             shell construction + view updates + context menus
-    theme.nim                   Tabora CSS overrides
+    main_window.nim             shell construction + view updates + context menus + Edit commands
+    theme.nim                   Tabora CSS overrides (Source Sans 3 regular/bold, monospace SQL)
     grid.nim                    QueryResult → TableView data mapping
     dialogs.nim                 edit/create/error dialogs
-    scale.nim                   HiDPI layout/icon scaling
-resources/                      icons, font, licenses
-patches/                        documented local NimUI compatibility/bugfix patches
+resources/                      icons (logical + @2x), Source Sans 3 regular/bold, licenses
+patches/                        remaining local NimUI bugfix patches for 3c6a85c
 tests/
   db_test.nim                   real SQLite integration tests
   recent_test.nim               recent databases + SQL history persistence
@@ -172,7 +173,8 @@ tests/
   long_text_ui_test.nim         300 rows of ~15 KB text: row height + scroll regression
   hybrid_browse_test.nim        pager + scroll-append behavior on a 240-row table
   large_table_test.nim          100k rows: latency, RSS and bounded UI loading
-  polish_ui_test.nim            context menus, gutter, history, shortcuts
+  polish_ui_test.nim            context menus, gutter, history, shortcuts, Edit commands
+  window_lifecycle_test.nim     close guard prompt + scale-change UI rebuild
   render_test.nim               headless UI render smoke test (1x)
   render_hidpi_test.nim         headless UI render smoke test (2x)
 examples/
@@ -245,9 +247,13 @@ Implemented operations:
 - Recent databases (persisted in the platform config directory).
 - Preferences: rows per page, busy timeout, query timeout and default read-only opening
   (persisted).
-- SQL editor syntax highlighting (keywords, strings, comments, numbers, parameters and operators)
-  with live updates on edit; line-number gutter; execute selection or statement at cursor;
-  persisted SQL history.
+- SQL editor syntax highlighting through NimUI styled text spans (keywords, strings, comments,
+  numbers, parameters and operators) with live updates on edit; monospace editor/gutter;
+  line-number gutter; execute selection or statement at cursor; persisted SQL history.
+- Edit menu commands (undo, redo, cut, copy, paste, select all) for the focused text input,
+  with dynamic enablement; programmatic SQL loads reset caret/selection/history.
+- Window close guard: uncommitted changes prompt Save/Revert/Cancel via `onCloseRequest`;
+  display scale changes rebuild the main window at the new scale via `onScaleChanged`.
 - Sidebar and grid context menus; keyboard shortcuts matching menu labels.
 - Per-column filter selector and ASC/DESC sort selector in Browse Data.
 - Structure grid exposes collation, generated/hidden flags, STRICT/VIRTUAL/WITHOUT ROWID
@@ -265,8 +271,8 @@ Explicit non-goals for the SQLite MVP:
 
 - Full visual table designer with arbitrary constraint/type rebuilds; column editing supports
   add/rename/drop through SQLite ALTER TABLE and creation uses a column-definition SQL fragment.
-- Native OS menu, grid column resizing/reordering and screen-reader accessibility (blocked by
-  NimUI 0.1 APIs; documented rather than faked).
+- Native OS menu, multi-window, grid column resizing/reordering and native screen-reader
+  accessibility (not available in NimUI 3c6a85c; documented rather than faked).
 - Attachments, encryption and remote database access.
 - WITHOUT ROWID editing is detected and disabled unless a single-column primary key exists.
 - No binary-cell editor: BLOBs are displayed as `<BLOB n bytes>` and are read-only in the grid.
@@ -293,9 +299,10 @@ Automated:
 
 - `tests/db_test.nim`: create a real database file, create schema, insert/update/delete, query,
   page/filter, verify schema metadata, verify transaction commit/rollback, verify errors are raised.
-- `tests/import_export_test.nim`, `tests/schema_ui_test.nim`, `tests/large_table_test.nim` and
-  `tests/polish_ui_test.nim`: import/export round trips, schema editing and revert, 100k-row
-  bounded loading, context menus, SQL gutter/history and keyboard shortcuts.
+- `tests/import_export_test.nim`, `tests/schema_ui_test.nim`, `tests/large_table_test.nim`,
+  `tests/polish_ui_test.nim` and `tests/window_lifecycle_test.nim`: import/export round trips,
+  schema editing and revert, 100k-row bounded loading, context menus, SQL gutter/history,
+  keyboard shortcuts, Edit-menu commands, close guard and scale-change rebuild.
 - `tests/render_test.nim`: build the main window with mock data and render it headlessly at
   1200×800 and 900×600; assert that the shell/tabs/sidebar/status bar exist.
 - `tests/render_hidpi_test.nim`: headless UI render at 2× (2400×1600 and 1800×1200), writing
@@ -309,7 +316,7 @@ Manual on macOS:
 - Launch, open the sample database, inspect the tree, switch tabs, browse pages, edit a cell,
   save, revert, run SQL, trigger an error, compact, integrity check.
 - HiDPI check: text and 16/22 px Oxygen artwork must be crisp at 2× (verified via a native
-  framebuffer screenshot written by `TABORA_SCREENSHOT`).
+  framebuffer screenshot written by `TABORA_SCREENSHOT`, with `@2x` assets managed by NimUI).
 
 Cross-platform:
 
@@ -329,7 +336,7 @@ No platform is called supported until it has been built and exercised.
 | Retina/HiDPI rendering | Yes, 2× backing store verified; 2× screenshots in `docs/screenshots/` |
 | Open a desktop window | Yes |
 | Show Tabora interface | Yes |
-| Working menu and toolbar | Yes; unsupported Edit items are disabled |
+| Working menu and toolbar | Yes; Edit menu drives focused text input (including undo/redo/cut/copy/paste/select-all) |
 | Sidebar structure | Yes |
 | Three workspace tabs | Yes |
 | Oxygen icons | Yes |

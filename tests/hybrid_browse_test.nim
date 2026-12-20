@@ -4,15 +4,15 @@
 
 import std/os
 import pixie
-import ui/core/component
-import ui/core/item_renderer
-import ui/core/screen
-import ui/containers/table_view
-import ui/containers/scroll_view
-import ui/data/data_source
-import ui/layouts/vertical_virtual_layout
-import ui/backend/screen_impl
-import ui/backend/embedded_assets
+import nimui/core/component
+import nimui/core/item_renderer
+import nimui/core/screen
+import nimui/containers/table_view
+import nimui/containers/scroll_view
+import nimui/data/data_source
+import nimui/layouts/vertical_virtual_layout
+import nimui/backend/screen_impl
+import nimui/backend/embedded_assets
 import ../src/ui/theme
 import ../src/app/application
 import ../src/app/state

@@ -1,0 +1,21 @@
+--- a/src/nimui/backend/input_impl.nim
++++ b/src/nimui/backend/input_impl.nim
+@@ -191,7 +191,17 @@
+     scr.dispatch(mkMouse(downEvent(button), x, y))
+     walkAll(proc(c: Component) =
+       if c.wantsDown(): onMouseDownFor(c, button, x, y))
+-    if button == mouseLeft: textFieldMouseDown(x, y)
++    if button == mouseLeft:
++      # Only route the click to text-field editing when the topmost component under the
++      # pointer is (inside) a text input. Otherwise clicking a popup menu or modal that
++      # overlaps a focused editor resets its caret/selection before the menu action runs.
++      let hits = componentsAtPoint(x, y)
++      var top = if hits.len > 0: hits[^1] else: nil
++      var overText = false
++      while not top.isNil:
++        if top.hasTextInput(): overText = true; break
++        top = top.parentComponent
++      if overText: textFieldMouseDown(x, y)
+   else:
+     scr.dispatch(mkMouse(upEvent(button), x, y))
+     walkAll(proc(c: Component) =

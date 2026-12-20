@@ -2,16 +2,16 @@
 ## and no SQL live here; callbacks receive plain strings.
 
 import std/[options, wordwrap]
-import ui/core/component
-import ui/containers/vbox
-import ui/containers/hbox
-import ui/containers/scroll_view
-import ui/components/[button, label, image, text_field, text_area,
+import nimui/core/component
+import nimui/containers/vbox
+import nimui/containers/hbox
+import nimui/containers/scroll_view
+import nimui/components/[button, label, image, text_field, text_area,
                      horizontal_progress]
-import ui/containers/dialogs/dialog
-import ui/containers/dialogs/dialog_button
-import ui/events/mouse_event
-import ./scale
+import nimui/containers/dialogs/dialog
+import nimui/containers/dialogs/dialog_button
+import nimui/events/mouse_event
+import nimui/styles/composite_style_sheet
 
 type
   ProgressDialog* = ref object
@@ -186,7 +186,7 @@ proc showAboutDialog*(version, detail: string) =
   row.width = px(470.0)
 
   let icon = newImage()
-  icon.resource = scaledIcon("icons/48/sqlite.png")
+  icon.resource = "icons/48/sqlite.png"
   icon.width = px(48.0)
   icon.height = px(48.0)
   icon.verticalAlign = "top"

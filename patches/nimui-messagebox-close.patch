@@ -1,8 +1,6 @@
-diff --git a/src/ui/backend/message_box_base.nim b/src/ui/backend/message_box_base.nim
-index c1eb24f..1a69736 100644
---- a/src/ui/backend/message_box_base.nim
-+++ b/src/ui/backend/message_box_base.nim
-@@ -23,6 +23,12 @@ type
+--- a/src/nimui/backend/message_box_base.nim
++++ b/src/nimui/backend/message_box_base.nim
+@@ -23,6 +23,12 @@
  
  proc initMessageBoxBase*(self: MessageBoxBase, message: string, titleText: string, msgType: MessageBoxType) =
    self.initDialogBase()

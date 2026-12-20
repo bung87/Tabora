@@ -1,24 +1,24 @@
 ## Dense data-grid construction. This module knows only strings; database
 ## values are converted by the application layer before they reach the UI.
 ##
-## NimUI 0.1's TableView can loop during validation when its own width/height
-## are percentages. Tabora therefore gives the table a fixed size and keeps it
-## in sync with a percent-sized wrapper through EventResize.
+## TableView can loop during validation when its own width/height are
+## percentages. Tabora therefore gives the table a fixed size and keeps it in
+## sync with a percent-sized wrapper through EventResize.
 
 import std/[options, unicode, strutils]
-import ui/core/component
-import ui/containers/table_view
-import ui/containers/header
-import ui/containers/box
-import ui/containers/vbox
-import ui/containers/scroll_view
-import ui/components/column
-import ui/data/data_source
-import ui/data/array_data_source
-import ui/util/variant
-import ui/events/ui_event
+import nimui/core/component
+import nimui/containers/table_view
+import nimui/containers/header
+import nimui/containers/box
+import nimui/containers/vbox
+import nimui/containers/scroll_view
+import nimui/components/column
+import nimui/data/data_source
+import nimui/data/array_data_source
+import nimui/util/variant
+import nimui/events/ui_event
+import nimui/styles/composite_style_sheet
 import ./variant_helpers
-import ./scale
 
 type
   GridColumn* = object

@@ -2,12 +2,11 @@
 
 import std/os
 import pixie
-import ui/core/screen
-import ui/backend/screen_impl
-import ui/backend/embedded_assets
-import ui/styles/composite_style_sheet
+import nimui/core/screen
+import nimui/backend/screen_impl
+import nimui/backend/embedded_assets
+import nimui/styles/composite_style_sheet
 import ../src/ui/theme
-import ../src/ui/scale
 import ../src/app/application
 import ../src/ui/main_window
 
@@ -17,10 +16,9 @@ const SampleDb = currentSourcePath().parentDir().parentDir() / "examples" / "sho
 let cfg = getTempDir() / ("tabora_hidpi_cfg_" & $getCurrentProcessId())
 createDir(cfg); putEnv("XDG_CONFIG_HOME", cfg)
 
-setUiScale(2.0)
+addAssetRoot(Resources)
 setStyleScale(2.0)
 applyTaboraTheme()
-addAssetRoot(Resources)
 let scr = screen.instance()
 scr.width = 2400
 scr.height = 1600

@@ -1,10 +1,10 @@
 ## Tabora's desktop theme: neutral light shell, white data panels, compact text.
 ## Built on NimUI's default theme; only overrides are added here.
 
-import ui/toolkit
-import ui/styles/composite_style_sheet
-import ui/themes/theme_manager
-import ui/backend/toolkit_init
+import nimui/toolkit
+import nimui/styles/composite_style_sheet
+import nimui/themes/theme_manager
+import nimui/backend/toolkit_init
 
 const TaboraCss = """
 .component {
@@ -273,6 +273,7 @@ const TaboraCss = """
     border-radius: 0px;
     padding: 4px 6px;
     font-size: 12px;
+    font-weight: bold;
     color: #333333;
     text-align: left;
 }
@@ -372,7 +373,7 @@ const TaboraCss = """
     background-color: #ffffff;
     border: none;
     padding: 8px;
-    font-name: "fonts/SourceSans3-Regular.ttf";
+    font-name: monospace;
     font-size: 13px;
 }
 
@@ -380,7 +381,7 @@ const TaboraCss = """
     background-color: #f5f5f5;
     border-right: 1px solid #d6d6d6;
     padding: 8px 6px 0px 0px;
-    font-name: "fonts/SourceSans3-Regular.ttf";
+    font-name: monospace;
     font-size: 13px;
     color: #8a8a8a;
     text-align: right;
@@ -469,8 +470,8 @@ const TaboraCss = """
     font-size: 12px;
 }
 
-/* High-DPI: logical icon sizes. The CSS px scale and scaledIcon() select
-   matching 2x artwork while keeping desktop point sizes. */
+/* Logical icon sizes: NimUI scales CSS px and selects name@2x.png artwork on
+   HiDPI displays while keeping desktop point sizes. */
 .menuitem-icon {
     width: 16px;
     height: 16px;
@@ -538,4 +539,5 @@ proc applyTaboraTheme*() =
   tm.setThemeVar("default", "scrollbar-button-color", "#cfcfcf")
   tm.setThemeVar("default", "tooltip-background-color", "#ffffe8")
   applyCurrentTheme()
+  toolkit.styleSheet().clear("tabora")
   toolkit.styleSheet().parse(TaboraCss, "tabora")

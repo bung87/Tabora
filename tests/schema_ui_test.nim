@@ -3,15 +3,15 @@
 ## drop with confirmation, revert and copy-CREATE-SQL.
 
 import std/[os, strutils]
-import ui/core/component
-import ui/core/screen
-import ui/backend/screen_impl
-import ui/backend/embedded_assets
-import ui/backend/text_input_hooks
-import ui/components/[text_area]
-import ui/containers/table_view
-import ui/components/text_field as uiTextField
-import ui/containers/dialogs/[dialog, dialog_button]
+import nimui/core/component
+import nimui/core/screen
+import nimui/backend/screen_impl
+import nimui/backend/embedded_assets
+import nimui/backend/text_input_hooks
+import nimui/components/[text_area]
+import nimui/containers/table_view
+import nimui/components/text_field as uiTextField
+import nimui/containers/dialogs/[dialog, dialog_button]
 import ../src/ui/theme
 import ../src/app/application
 import ../src/app/state

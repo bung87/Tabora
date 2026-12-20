@@ -2,17 +2,17 @@
 ## SQL history popup, SQL editor line-number gutter, and keyboard shortcuts.
 
 import std/[os, strutils, math]
-import ui/core/[component, item_renderer, screen]
-import ui/containers/[tree_view, tree_view_node, table_view]
-import ui/containers/menus/[menu, menu_item]
-import ui/containers/dialogs/[dialog, dialog_button]
-import ui/components/[text_area, vertical_scroll]
-import ui/backend/input_impl
-import ui/backend/frame_pump
-import ui/backend/screen_impl
-import ui/backend/embedded_assets
-import ui/backend/text_input_hooks
-import ui/backend/renderer/pixie/text_input_impl
+import nimui/core/[component, item_renderer, screen]
+import nimui/containers/[tree_view, tree_view_node, table_view]
+import nimui/containers/menus/[menu, menu_item, menu_bar]
+import nimui/containers/dialogs/[dialog, dialog_button]
+import nimui/components/[button, text_area, vertical_scroll, text_styling]
+import nimui/backend/input_impl
+import nimui/backend/frame_pump
+import nimui/backend/screen_impl
+import nimui/backend/embedded_assets
+import nimui/backend/text_input_hooks
+import nimui/backend/renderer/pixie/text_input_impl
 import ../src/ui/theme
 import ../src/app/application
 import ../src/app/state
@@ -121,9 +121,9 @@ doAssert sqlGutter.getTextDisplay().textVal == "1\n2\n3",
 app.window.setSqlText("-- note\nSELECT 'x', 42, ?1;")
 settle()
 var seenKinds: set[SqlHighlightKind] = {}
-for span in sqlEditor.colorSpans():
+for span in sqlEditor.styleSpans():
   for kind in SqlHighlightKind:
-    if span.rgb == sqlHighlightRgb(kind):
+    if span.color == sqlHighlightRgb(kind):
       seenKinds.incl kind
 doAssert shComment in seenKinds, "comment should be highlighted"
 doAssert shKeyword in seenKinds, "keyword should be highlighted"
@@ -132,10 +132,10 @@ doAssert shNumber in seenKinds, "number should be highlighted"
 doAssert shParameter in seenKinds, "parameter should be highlighted"
 app.window.setSqlText("SELECT 1;")
 settle()
-doAssert sqlEditor.colorSpans().len > 0
-for span in sqlEditor.colorSpans():
+doAssert sqlEditor.styleSpans().len > 0
+for span in sqlEditor.styleSpans():
   for kind in SqlHighlightKind:
-    doAssert span.rgb != sqlHighlightRgb(shComment), "old comment span should be gone"
+    doAssert span.color != sqlHighlightRgb(shComment), "old comment span should be gone"
 app.window.setSqlText("SELECT 1;\nSELECT 2;\nSELECT 3;")
 settle()
 
@@ -325,6 +325,77 @@ leftClick(hx, hy)
 doAssert popupItem("sqlHistoryEmpty").disabled
 leftClick(1100.0, 650.0)
 doAssert popupMenu() == nil
+
+# --- Edit menu: undo / redo / select all for the focused text input ---------
+app.window.switchToSql()
+app.window.setSqlText("SELECT 1;")
+sqlEditor.focus = true
+settle()
+let baseline = app.window.sqlText()
+handleTextInput("2")
+settle()
+let changed = app.window.sqlText()
+doAssert changed != baseline and changed.contains("2"), changed
+let miUndo = findComponent[MenuItem](app.window.rootComponent(), "miUndo")
+let miRedo = findComponent[MenuItem](app.window.rootComponent(), "miRedo")
+let miCut = findComponent[MenuItem](app.window.rootComponent(), "miCut")
+let miCopy = findComponent[MenuItem](app.window.rootComponent(), "miCopy")
+let miPaste = findComponent[MenuItem](app.window.rootComponent(), "miPaste")
+let miSelectAll = findComponent[MenuItem](app.window.rootComponent(), "miSelectAll")
+doAssert miUndo != nil and miRedo != nil and miSelectAll != nil
+doAssert miCut != nil and miCopy != nil and miPaste != nil
+doAssert miCut.disabled and miCopy.disabled, "Cut/Copy need a selection"
+doAssert not miUndo.disabled, "Undo should be enabled after typing"
+doAssert miRedo.disabled, "Redo should be disabled until something was undone"
+doAssert not miSelectAll.disabled, "Select All should be enabled for focused text"
+
+proc clickEditMenuItem(item: MenuItem) =
+  let menuBar = findComponent[MenuBar](app.window.rootComponent(), "menuBar")
+  let barButtons = findComponents[Button](menuBar)
+  doAssert barButtons.len >= 2
+  let (ex, ey) = center(barButtons[1])
+  leftClick(ex, ey)
+  settle()
+  doAssert not Component(item).hidden, "Edit menu should be open"
+  let (ix, iy) = center(Component(item))
+  leftClick(ix, iy)
+  pumpFrame(1000.0)
+  pumpFrame(1200.0)
+  settle()
+
+clickEditMenuItem(miUndo)
+doAssert app.window.sqlText() == baseline, app.window.sqlText()
+doAssert miUndo.disabled, "Undo should be disabled at the start of history"
+doAssert not miRedo.disabled, "Redo should be enabled after undo"
+
+clickEditMenuItem(miRedo)
+doAssert app.window.sqlText() == changed, app.window.sqlText()
+doAssert not miUndo.disabled
+doAssert miRedo.disabled
+
+clickEditMenuItem(miSelectAll)
+doAssert app.window.sqlSelectedText() == app.window.sqlText(),
+  "Select All should select the whole editor text"
+doAssert not miCopy.disabled and not miCut.disabled
+
+setClipboard("")
+clickEditMenuItem(miCopy)
+doAssert getClipboard() == app.window.sqlText(),
+  "clip='" & getClipboard() & "' sql='" & app.window.sqlText() & "' selDisabled=" & $miCopy.disabled
+
+app.window.setSqlText("-- ")
+settle()
+doAssert not miPaste.disabled
+clickEditMenuItem(miPaste)
+doAssert app.window.sqlText() == changed & "-- ", app.window.sqlText()
+
+clickEditMenuItem(miSelectAll)
+clickEditMenuItem(miCut)
+doAssert getClipboard() == changed & "-- ", getClipboard()
+doAssert app.window.sqlText() == "", app.window.sqlText()
+doAssert miCut.disabled and miCopy.disabled
+clickEditMenuItem(miPaste)
+doAssert app.window.sqlText() == changed & "-- ", app.window.sqlText()
 
 doAssert app.closeDatabase()
 removeDir(work)

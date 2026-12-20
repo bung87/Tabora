@@ -4,17 +4,17 @@
 
 import std/[os, strutils]
 import pixie
-import ui/core/[component, item_renderer]
-import ui/core/screen
-import ui/containers/table_view
-import ui/containers/scroll_view
-import ui/containers/dialogs/[dialog, dialog_button]
-import ui/components/[label, text_area, vertical_scroll]
-import ui/backend/input_impl
-import ui/backend/text_input_hooks
-import ui/backend/renderer/pixie/text_field as pixieTextField
-import ui/backend/screen_impl
-import ui/backend/embedded_assets
+import nimui/core/[component, item_renderer]
+import nimui/core/screen
+import nimui/containers/table_view
+import nimui/containers/scroll_view
+import nimui/containers/dialogs/[dialog, dialog_button]
+import nimui/components/[label, text_area, vertical_scroll]
+import nimui/backend/input_impl
+import nimui/backend/text_input_hooks
+import nimui/backend/renderer/pixie/text_field as pixieTextField
+import nimui/backend/screen_impl
+import nimui/backend/embedded_assets
 import ../src/ui/theme
 import ../src/ui/grid
 import ../src/app/application

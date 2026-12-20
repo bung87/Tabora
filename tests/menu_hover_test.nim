@@ -3,13 +3,13 @@
 ## is selected, so the class was never removed on deselect).
 
 import std/os
-import ui/core/screen
-import ui/backend/input_impl
-import ui/backend/frame_pump
-import ui/backend/screen_impl
-import ui/backend/embedded_assets
-import ui/containers/menus/[menu_bar, menu, menu_item]
-import ui/components/button
+import nimui/core/screen
+import nimui/backend/input_impl
+import nimui/backend/frame_pump
+import nimui/backend/screen_impl
+import nimui/backend/embedded_assets
+import nimui/containers/menus/[menu_bar, menu, menu_item]
+import nimui/components/button
 import ../src/ui/theme
 
 const Root = currentSourcePath().parentDir().parentDir()

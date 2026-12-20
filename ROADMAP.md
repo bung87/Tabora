@@ -29,7 +29,7 @@ Exit gate: a minimal native window runs and the actual framework surface is docu
 
 ### 1.1 UI foundation [x]
 
-- [x] Main window: 1200×800, resizable; 900×600 minimum enforced by the SDL patch.
+- [x] Main window: 1200×800, resizable; 900×600 minimum via NimUI toolkit options.
 - [x] In-window menu bar: File / Edit / View / Tools / Help.
 - [x] Compact toolbar with Oxygen icons, tooltips and group separators.
 - [x] Database sidebar tree: Database → Tables / Views / Indexes / Triggers.
@@ -37,9 +37,9 @@ Exit gate: a minimal native window runs and the actual framework surface is docu
 - [x] Workspace tab view: Database Structure / Browse Data / Execute SQL.
 - [x] Status bar: file, connection, table, record count, modification state.
 - [x] Light desktop theme overrides; no SaaS cards or gradients.
-- [x] Unsafe/unavailable Edit actions are disabled rather than faked.
-- [x] HiDPI/Retina: high-density SDL window, CSS/theme px scale, 2× Oxygen art,
-      backing-pixel mouse mapping, text-input size sync, native 2× screenshot check.
+- [x] Edit actions follow focus, selection, read-only state and undo history; disabled when unavailable.
+- [x] HiDPI/Retina: NimUI upstream UI scale, backing-pixel mouse mapping, `@2x` Oxygen art
+      (`name@2x.png`), native 2× screenshot check and scale-change rebuild.
 
 ### 1.2 SQLite data layer [x]
 
@@ -160,8 +160,24 @@ using the supported client.
 
 - [!] Native application menu on macOS/Windows if NimUI gains a platform hook; otherwise keep the
       in-window menu documented as a framework limitation.
-      **Blocked:** NimUI 0.1 has no native OS menu hook. The in-window File/Edit/View/Tools/Help
-      menu remains and is documented in `README.md` and `PLAN.md`.
+      **Blocked:** NimUI `3c6a85c` has no native OS menu hook for the sdl + pixie backend; the
+      maintainer does not plan to add one there. The in-window File/Edit/View/Tools/Help menu
+      remains and is documented in `README.md` and `PLAN.md`.
+- [!] Native multi-window support; dialogs remain in-window modals.
+      **Blocked:** NimUI `3c6a85c` has a single native SDL window; upstream plans multi-window
+      support but it requires deeper backend changes.
+- [x] Text editing commands: Edit menu drives the focused text input with Undo, Redo, Cut, Copy,
+      Paste and Select All using NimUI's `text_edit_commands`/clipboard hooks; enablement follows
+      focus, selection, read-only state and undo history. Programmatic SQL loads clear history and
+      reset caret/selection. Covered by `tests/polish_ui_test.nim`.
+- [x] Window lifecycle: `options.onCloseRequest` prompts Save/Revert/Cancel when a transaction is
+      uncommitted; `options.onScaleChanged` re-applies Tabora's CSS and rebuilds the main window at
+      the new display scale while preserving database/SQL state. Covered by
+      `tests/window_lifecycle_test.nim` and `tests/render_hidpi_test.nim`.
+- [x] Adopt upstream NimUI `3c6a85c` package layout (`import nimui` umbrella), HiDPI/`@2x` assets,
+      styled text spans, bold font (Source Sans 3 Bold), monospace SQL editor fallback and
+      dirty-rectangle renderer. Removed the obsolete HiDPI, text-colors and tooltip-dispose patches;
+      remaining upstream bugs are tracked in `patches/` and documented in `README.md`.
 - [x] Keyboard shortcut audit (open/new/save/revert/refresh/tab switching/SQL execute).
       Ctrl+O/N/S/R/W/Q, F5, Ctrl+1/2/3 and SQL Ctrl+Enter match the menu/tooltip labels and are
       covered by `tests/polish_ui_test.nim` (selection or statement at caret in SQL editor).
@@ -170,13 +186,14 @@ using the supported client.
       Insert/Delete Row, Copy Cell (read-only actions disabled on views). Outside-click dismissal
       and item actions are covered by `tests/polish_ui_test.nim`.
 - [!] Column resizing and reordering in the data grid (requires NimUI support or a local grid).
-      **Blocked:** NimUI's `header`/`tableview` exposes no column resize or reorder API.
+      **Blocked:** NimUI `3c6a85c`'s `header`/`tableview` exposes no column resize or reorder API.
       Columns use computed starting widths; implementing this requires upstream support or a
       local grid replacement.
 - [x] SQL editor improvements: syntax highlighting, line numbers, current-statement execution, history.
       Keywords, strings, comments, numbers, parameters and operators are colored live through
-      Tabora's `patches/nimui-text-colors.patch`; the tokenizer is covered by
-      `tests/sql_highlight_test.nim`. Line-number gutter tracks vertical scroll; selection runs
+      NimUI styled text spans (`setStyleSpans`) fed by Tabora's SQL tokenizer; the tokenizer is
+      covered by `tests/sql_highlight_test.nim` and span updates by `tests/polish_ui_test.nim`.
+      The editor/gutter use a monospace font. Line-number gutter tracks vertical scroll; selection runs
       verbatim, otherwise the statement at the caret runs (trigger-aware). History persists as JSON
       (`sql_history.json`, newest first, deduplicated, capped at 20) and has a History popup with
       Clear. Covered by `tests/sql_text_test.nim`, `tests/recent_test.nim` and `tests/polish_ui_test.nim`.
@@ -201,9 +218,10 @@ using the supported client.
       ~1–2 ms; 20 paged fetches ~13 ms (RSS ~8 → ~16 MB); UI opens first page in ~22 ms and
       realizes 26 visible rows (app RSS ~35 MB total). The grid holds only the loaded page/window.
 - [!] Accessibility pass for the native backend.
-      **Blocked:** NimUI 0.1 has no accessibility API (roles, accessible names, VoiceOver/screen
-      reader bridge). Visible labels, button tooltips and keyboard shortcuts were audited, but a
-      native accessibility pass cannot be completed until NimUI exposes accessibility support.
+      **Blocked:** NimUI `3c6a85c` only emits ARIA metadata in its DOM backend; the sdl + pixie
+      backend has no accessibility API (roles, accessible names, VoiceOver/screen reader bridge).
+      Visible labels, button tooltips and keyboard shortcuts were audited, but a native
+      accessibility pass cannot be completed until NimUI exposes native accessibility support.
 - [~] Windows and Linux packaging; macOS `.app` bundle with icons and font.
       macOS `.app` bundle is implemented by `scripts/package_macos.sh` and verified locally
       (`dist/Tabora.app`: `Info.plist`, `Tabora.icns`, bundled font/icons, bundled

@@ -1,13 +1,13 @@
 ## Multi-statement SQL execution, statement classification and read-only app mode.
 
 import std/[os, strutils]
-import ui/core/[component, screen]
-import ui/components/button
-import ui/containers/dialogs/dialog
-import ui/backend/frame_pump
-import ui/backend/input_impl
-import ui/backend/screen_impl
-import ui/backend/embedded_assets
+import nimui/core/[component, screen]
+import nimui/components/button
+import nimui/containers/dialogs/dialog
+import nimui/backend/frame_pump
+import nimui/backend/input_impl
+import nimui/backend/screen_impl
+import nimui/backend/embedded_assets
 import ../src/ui/theme
 import ../src/app/application
 import ../src/app/state

@@ -2,11 +2,11 @@
 ## controller and a real SQLite database.
 
 import std/[os, strutils]
-import ui/core/component
-import ui/core/screen
-import ui/backend/screen_impl
-import ui/backend/embedded_assets
-import ui/containers/dialogs/[dialog, dialog_button]
+import nimui/core/component
+import nimui/core/screen
+import nimui/backend/screen_impl
+import nimui/backend/embedded_assets
+import nimui/containers/dialogs/[dialog, dialog_button]
 import ../src/ui/theme
 import ../src/app/application
 import ../src/app/state

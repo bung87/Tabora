@@ -1,8 +1,6 @@
-diff --git a/src/ui/focus/focus_manager.nim b/src/ui/focus/focus_manager.nim
-index 9e60d78..8f41891 100644
---- a/src/ui/focus/focus_manager.nim
-+++ b/src/ui/focus/focus_manager.nim
-@@ -47,6 +47,8 @@ proc unapplyFocus(self: FocusManager, c: Component) =
+--- a/src/nimui/focus/focus_manager.nim
++++ b/src/nimui/focus/focus_manager.nim
+@@ -47,6 +47,8 @@
      if a.enabled: a.unapply(c)
  
  proc focus*(self: FocusManager): Component {.inline.} =
@@ -11,7 +9,7 @@ index 9e60d78..8f41891 100644
    self.currentFocus
  
  proc `focus=`*(self: FocusManager, value: Component) =
-@@ -54,11 +56,11 @@ proc `focus=`*(self: FocusManager, value: Component) =
+@@ -54,11 +56,11 @@
      return
  
    let old = self.currentFocus

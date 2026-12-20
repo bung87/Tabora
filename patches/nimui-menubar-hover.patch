@@ -1,8 +1,6 @@
-diff --git a/src/ui/components/button.nim b/src/ui/components/button.nim
-index e72bfa0..41b9034 100644
---- a/src/ui/components/button.nim
-+++ b/src/ui/components/button.nim
-@@ -386,8 +386,9 @@ proc registerButtonEvents*(self: Button) =
+--- a/src/nimui/components/button.nim
++++ b/src/nimui/components/button.nim
+@@ -386,8 +386,9 @@
        if not e.buttonDown or not b.evDown: b.addClass(":hover", true, b.recursiveStyling)
        else: b.addClass(":down", true, b.recursiveStyling)
      b.evOut = proc(e: MouseEvent) =
@@ -14,11 +12,9 @@ index e72bfa0..41b9034 100644
        b.removeClass(":hover", true, b.recursiveStyling)
      b.evDownFn = proc(e: MouseEvent) = b.btnOnMouseDown(e)
      b.evUp = proc(e: MouseEvent) = b.btnOnMouseUp(e)
-diff --git a/src/ui/containers/menus/menu_bar.nim b/src/ui/containers/menus/menu_bar.nim
-index abc82ea..b734507 100644
---- a/src/ui/containers/menus/menu_bar.nim
-+++ b/src/ui/containers/menus/menu_bar.nim
-@@ -59,7 +59,11 @@ proc showMenu(self: MenuBarEvents, index: int, force: bool = false) =
+--- a/src/nimui/containers/menus/menu_bar.nim
++++ b/src/nimui/containers/menus/menu_bar.nim
+@@ -59,7 +59,11 @@
    if self.currentMenu == menu: return
    menu.menuBar = self.bar
    for button in b.buttons:
@@ -31,7 +27,7 @@ index abc82ea..b734507 100644
    target.selected = true
    self.hideCurrentMenu(force)
    menu.menuEvents.button = target
-@@ -135,6 +139,9 @@ proc hideCurrentMenu(self: MenuBarEvents, force: bool = false) =
+@@ -135,6 +139,9 @@
    self.currentMenu.unregisterEvent(EventMenuSelected, self.menuSelectedCb)
    self.currentMenu.hide()
    self.currentButton.selected = false

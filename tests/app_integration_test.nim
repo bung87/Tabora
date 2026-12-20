@@ -4,17 +4,17 @@
 
 import std/os
 import pixie
-import ui/core/screen
-import ui/backend/screen_impl
-import ui/backend/embedded_assets
+import nimui/core/screen
+import nimui/backend/screen_impl
+import nimui/backend/embedded_assets
 import ../src/ui/theme
 import ../src/app/application
 import ../src/app/state
 import ../src/ui/main_window
-import ui/containers/tree_view
-import ui/components/text_field as uiTextField
-import ui/components/drop_down
-import ui/backend/renderer/pixie/text_field as pixieTextField
+import nimui/containers/tree_view
+import nimui/components/text_field as uiTextField
+import nimui/components/drop_down
+import nimui/backend/renderer/pixie/text_field as pixieTextField
 import ../src/database/driver
 
 const Resources = currentSourcePath().parentDir().parentDir() / "resources"
