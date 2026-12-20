@@ -160,6 +160,18 @@ const TaboraCss = """
     background-color: #ffffff;
 }
 
+.vertical-splitter-gripper, .horizontal-splitter-gripper {
+    background-color: #ececec;
+}
+
+.vertical-splitter-gripper:hover, .horizontal-splitter-gripper:hover {
+    background-color: #e3e9f0;
+}
+
+.vertical-splitter-gripper:down, .horizontal-splitter-gripper:down {
+    background-color: #d6e0ea;
+}
+
 .workspace .tabbar {
     background-color: #ececec;
     border-bottom: 1px solid #c6c6c6;

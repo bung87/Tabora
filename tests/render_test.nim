@@ -1,7 +1,7 @@
 ## Headless UI smoke test: builds the real Tabora shell with mock data and
 ## renders it at the design size and the minimum target size.
 
-import std/os
+import std/[os, options]
 import pixie
 import nimui/core/[component, screen]
 import nimui/components/label
@@ -113,6 +113,15 @@ proc buildAndRender(width, height: int, path: string) =
     "browse page should fill tab content width"
   doAssert abs(browsePage.height() - tabContent.height()) < 1.0,
     "browse page should fill tab content height"
+  # Splitter grippers have a visible idle background (not transparent on white);
+  # hover/down states use the theme accent tint.
+  w.switchToSql()
+  settle()
+  let vSplitterGripper = findComponent[Component](w.rootComponent(), "vertical-splitter-gripper")
+  doAssert vSplitterGripper != nil and vSplitterGripper.style != nil
+  doAssert vSplitterGripper.style.backgroundColor == some(0xECECEC),
+    "vertical splitter gripper should be visible at rest, got " &
+    $vSplitterGripper.style.backgroundColor
 
 buildAndRender(1200, 800, "/tmp/tabora_1200.png")
 let scr = screen.instance()
