@@ -180,7 +180,7 @@ Rules kept by the code:
 - Large tables use a hybrid pager: 200 rows per page, Prev/Next page navigation,
   and scroll-near-the-end appends the next page. Filtering resets the loaded
   window. Arbitrary SQL results are capped at 2,000 rows. Loaded pages are kept
-  in memory until the table/query is reset (see known performance limitations).
+  in memory until the table/query is reset.
 - Grid cells do not wrap and clip to their column width; Tabora shows a
   160-character, single-line preview while the full value stays in the database
   and in the Edit Cell dialog.
@@ -230,32 +230,6 @@ Rules kept by the code:
   and all large operations run in UI slices with a progress dialog and Cancel;
   cancelled imports roll back their savepoint and exports remove their
   temporary output.
-
-## Known performance limitations
-
-- **Browse grid memory growth on very large tables** — incremental page append
-  keeps all loaded pages in `app.state.browse.rows`, `browseGridModel.rows` and
-  the grid `ArrayDataSource`; scrolling through a 100k-row table can grow RSS by
-  hundreds of MB. Wide tables (many columns) also have higher per-scroll
-  validation cost because every visible cell is a NimUI widget. Tracked in
-  [#1](https://github.com/bung87/Tabora/issues/1).
-- **SQL editor highlighting on large files** — syntax highlighting and the
-  gutter update re-scan the full document synchronously on every edit, and
-  NimUI styled spans / text validation / undo snapshots are full-document too;
-  files of thousands of lines can lag per keystroke. Tracked in
-  [#2](https://github.com/bung87/Tabora/issues/2).
-
-## Known NimUI limitations
-
-- In-window menu bar, not an OS-native menu bar. NimUI has no native menu hook
-  for the sdl + pixie backend (maintainer response: not planned), so this
-  remains a documented framework limitation.
-- Single native window; dialogs are in-window modals. Multi-window support is
-  planned upstream but needs deeper changes.
-- No column resizing or column reordering APIs in `header`/`tableview`;
-  columns use computed starting widths.
-- No native accessibility API (roles/labels/VoiceOver bridge on sdl + pixie).
-  NimUI's DOM backend emits ARIA attributes, but the native backend does not.
 
 Local bugfix patches still carried in `patches/` for pinned NimUI `3c6a85c`
 (upstream fixes not yet merged):
