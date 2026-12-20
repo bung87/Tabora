@@ -102,7 +102,8 @@ scripts/run_all.sh
 - `tests/sql_text_test.nim` — SQL splitting and statement-at-caret, including
   comments, quoted semicolons and trigger bodies with `CASE ... END`.
 - `tests/sql_highlight_test.nim` — SQL tokenizer spans for keywords, strings,
-  comments, numbers, parameters, operators and quoted identifiers.
+  comments, numbers, parameters and operators; quoted identifiers are not
+  treated as keywords.
 - `tests/streaming_test.nim` — chunk-boundary tests for the streaming CSV parser
   and SQL script splitter, encoding conversion and CSV column mapping.
 - `tests/sql_script_test.nim` — Execute All multi-statement scripts, per-statement
@@ -131,6 +132,8 @@ scripts/run_all.sh
 - `tests/window_lifecycle_test.nim` — window-close guard for uncommitted
   changes (Save/Revert/Cancel prompt) and rebuilding the UI after a display
   scale change while preserving database/SQL state.
+- `tests/menu_hover_test.nim` — top-level menubar hover state clears when
+  switching or leaving menus.
 - `tests/render_test.nim` — headless render at 1200×800, including edge-to-edge
   workspace tab pages and splitter gripper idle/hover/down state checks.
 - `tests/render_hidpi_test.nim` — 2× render at 2400×1600 and 1800×1200 using
@@ -160,7 +163,7 @@ src/database/               driver contract, shared values/schema, records
 src/database/csv.nim        CSV encoding/parsing helpers (pure)
 src/database/dump.nim       SQL literal and dump helpers (pure)
 src/database/sqlite/        explicit SQLite C API bindings + driver
-src/ui/main_window.nim      shell, context menus, SQL gutter and view updates
+src/ui/main_window.nim      shell, context menus, Edit commands, SQL gutter and view updates
 src/ui/grid.nim             dense TableView construction
 src/ui/dialogs.nim          form/about/help dialogs
 src/ui/theme.nim            Tabora CSS overrides (regular + bold UI font, monospace SQL)
@@ -275,10 +278,6 @@ are in-window modals and should be completed/closed before moving displays.
   columns use computed starting widths.
 - No native accessibility API (roles/labels/VoiceOver bridge on sdl + pixie).
   NimUI's DOM backend emits ARIA attributes, but the native backend does not.
-- Tabora still uses explicit Edit Cell dialogs and a compact `#` column for
-  row numbers. NimUI now supports editable table cells via item-renderer
-  templates and a synchronized row-header widget (`newRowHeader`), so these
-  are Tabora's choices rather than framework limitations.
 
 Local bugfix patches still carried in `patches/` for pinned NimUI `3c6a85c`
 (upstream fixes not yet merged):
