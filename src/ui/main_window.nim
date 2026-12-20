@@ -265,7 +265,7 @@ const MainLayout = """
     </vbox>
 
     <vbox id="workspace" width="100%" height="100%" style="spacing:0;padding:0;" styleName="workspace">
-      <tabview id="workspaceTabs" width="100%" height="100%">
+      <tabview id="workspaceTabs" width="100%" height="100%" styleName="no-padding no-border">
         <vbox id="structurePage" text="Database Structure" icon="icons/16/view-list-details.png" width="100%" height="100%" style="spacing:0;padding:0;">
           <hbox width="100%" styleName="sectionbar">
             <label id="structureSummary" text="No database open" styleName="small-label"/>

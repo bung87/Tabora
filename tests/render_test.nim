@@ -104,6 +104,15 @@ proc buildAndRender(width, height: int, path: string) =
   doAssert findComponent[Component](w.rootComponent(), "workspaceTabs") != nil
   doAssert findComponent[Component](w.rootComponent(), "browseGrid") != nil
   doAssert findComponent[Component](w.rootComponent(), "structureGrid") != nil
+  # The workspace tab pages fill the tab content edge-to-edge (no default
+  # NimUI tabview 8px white padding / 1px border around every page).
+  let tabContent = findComponent[Component](w.rootComponent(), "tabview-content")
+  let browsePage = findComponent[Component](w.rootComponent(), "browsePage")
+  doAssert tabContent != nil and browsePage != nil
+  doAssert abs(browsePage.width() - tabContent.width()) < 1.0,
+    "browse page should fill tab content width"
+  doAssert abs(browsePage.height() - tabContent.height()) < 1.0,
+    "browse page should fill tab content height"
 
 buildAndRender(1200, 800, "/tmp/tabora_1200.png")
 let scr = screen.instance()
