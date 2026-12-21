@@ -204,45 +204,30 @@ Rules kept by the code:
   with a visible idle background (`#ececec`) and hover (`#e3e9f0`) / drag
   (`#d6e0ea`) tints matching the rest of the desktop theme.
 
-## Shortcuts, context menus and editing
+## Shortcuts and editing
 
-- `Ctrl+O` / `Ctrl+N` open or create a database; `File > Open Database
-  Read-Only...` opens without write access; `Ctrl+S` saves, `Ctrl+R` reverts,
-  `Ctrl+W` closes and `Ctrl+Q` exits. `F5` refreshes. (On macOS the labels show
-  `Cmd+` and NimUI maps Command to the same toolkit modifier.)
-- `Ctrl+1` / `Ctrl+2` / `Ctrl+3` switch between Database Structure, Browse Data
-  and Execute SQL.
-- The Edit menu drives the focused text input: Undo, Redo, Cut, Copy, Paste and
-  Select All are enabled/disabled with focus, selection and undo history.
-  Programmatic SQL loads reset the caret and undo history.
-- In Execute SQL, `Ctrl+Enter` runs the selected text if there is a selection,
-  otherwise the single statement containing the cursor. `Ctrl+Shift+Enter` or
-  `Execute All` runs every statement in the selection/editor as a script, with
-  per-statement classification before execution. SQL keywords, strings,
-  comments, numbers, parameters and operators are syntax-highlighted as you
-  type through NimUI styled text spans (`setStyleSpans`); the SQL editor and
-  gutter use a monospace font. Long-running interactive statements run on a
-  worker thread and show a progress dialog whose Cancel button calls
-  `sqlite3_interrupt`. The `History` button opens the last 20 distinct
-  statements (persisted in the config directory).
-- Closing the native window with uncommitted changes uses the same
-  Save/Revert/Cancel prompt as File > Exit (`options.onCloseRequest`).
-- Browse data has a per-column filter selector, sort selector (ASC/DESC) and
-  free-text filter. Right-click a sidebar table/view/index/trigger for Browse,
-  Copy Name, Copy CREATE SQL, Edit/Rename, Add/Rename/Drop Column (tables) and
-  Drop. Schema edits are applied inside a savepoint and remain part of the
-  current transaction until Save/Revert.
-- Right-click a browse grid cell for Edit Cell, Set NULL, Insert/Delete Row and
-  Copy Cell; destructive/unavailable actions are disabled on read-only views.
-- `File > Import CSV...`, `Import SQL...`, `Export Table as CSV...` and
-  `Export Database as SQL...` operate on the open database through the normal
-  transaction model. CSV import shows a preview and supports delimiter,
-  encoding, header/type inference and column mapping; CSV export supports table
-  selection, delimiter, header and encoding; SQL export supports
-  schema/data/selective-table modes. CSV/SQL imports stream chunks from disk,
-  and all large operations run in UI slices with a progress dialog and Cancel;
-  cancelled imports roll back their savepoint and exports remove their
-  temporary output.
+| Action | Shortcut |
+|---|---|
+| Open database / New database | `Ctrl+O` / `Ctrl+N` |
+| Save changes / Revert changes | `Ctrl+S` / `Ctrl+R` |
+| Close database / Exit | `Ctrl+W` / `Ctrl+Q` |
+| Refresh | `F5` |
+| Database Structure / Browse Data / Execute SQL | `Ctrl+1` / `Ctrl+2` / `Ctrl+3` |
+| Execute SQL: run selection, or statement at cursor | `Ctrl+Enter` |
+| Execute SQL: run all statements as a script | `Ctrl+Shift+Enter` |
+
+On macOS the labels show `Cmd+`, which NimUI maps to the same modifier. `File > Open
+Database Read-Only...` has no shortcut.
+
+The Edit menu drives the focused text input (Undo, Redo, Cut, Copy, Paste, Select
+All are enabled/disabled from focus, selection and undo history). In Execute SQL,
+SQL is syntax-highlighted in a monospace editor with a line-number gutter; long
+statements run on a worker thread behind a progress dialog whose Cancel calls
+`sqlite3_interrupt`, and the History button lists the last 20 distinct statements.
+Closing the window with uncommitted changes prompts Save/Revert/Cancel. Right-click a
+sidebar object for Browse, Copy Name, Copy CREATE SQL, Rename/Edit and Drop, or a
+grid cell for Edit Cell, Set NULL, Insert/Delete Row and Copy Cell; schema edits are
+applied in a savepoint and stay part of the transaction until Save/Revert.
 
 ## Icons and font
 
