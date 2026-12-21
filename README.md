@@ -43,7 +43,7 @@ for the database expansion order.
 Requirements: Nim ≥ 2.2, git, Homebrew, SDL3.
 
 ```sh
-scripts/setup.sh                 # pinned NimUI 3c6a85c + Pixie stack + local bugfix patches
+scripts/setup.sh                 # pinned NimUI c0a20d3 + Pixie stack
 brew install sdl3                # system dependency
 scripts/build.sh
 scripts/run.sh
@@ -104,6 +104,8 @@ scripts/run_all.sh
 - `tests/sql_highlight_test.nim` — SQL tokenizer spans for keywords, strings,
   comments, numbers, parameters and operators; quoted identifiers are not
   treated as keywords.
+- `tests/sql_highlight_perf_test.nim` — large-script SQL highlighting latency
+  and linear-scaling regression check.
 - `tests/streaming_test.nim` — chunk-boundary tests for the streaming CSV parser
   and SQL script splitter, encoding conversion and CSV column mapping.
 - `tests/sql_script_test.nim` — Execute All multi-statement scripts, per-statement
@@ -167,7 +169,6 @@ src/ui/grid.nim             dense TableView construction
 src/ui/dialogs.nim          form/about/help dialogs
 src/ui/theme.nim            Tabora CSS overrides (regular + bold UI font, monospace SQL)
 tests/                      real-database, lifecycle, scale and headless rendering tests
-patches/                    remaining local NimUI bugfix patches for the pinned 3c6a85c
 scripts/package_macos.sh    macOS .app bundle (resources, icon, SDL3)
 ```
 
@@ -231,35 +232,14 @@ Rules kept by the code:
   cancelled imports roll back their savepoint and exports remove their
   temporary output.
 
-Local bugfix patches still carried in `patches/` for pinned NimUI `3c6a85c`
-(upstream fixes not yet merged):
-
-- `nimui-focus-dispose.patch` — focus manager retains a disposed focused
-  component; opening a dialog after closing one can SIGSEGV.
-- `nimui-messagebox-close.patch` — `MessageBoxBase` never wires
-  `EventDialogClosed` to `onClosedCallback`, so `messageBox` callbacks do not
-  run.
-- `nimui-menubar-hover.patch` — switching top-level menus can leave a stale
-  `:hover` state on the previous menu button.
-- `nimui-dialog-later-dispose.patch` — guard deferred dialog centering callbacks
-  and double-close after disposal.
-- `nimui-textfield-click.patch` — clicks on an overlapping popup menu/modal
-  are routed to a text field underneath, resetting the caret/selection before
-  Edit-menu Cut/Copy/Paste runs.
-- `nimui-splitter-hover.patch` — splitter grippers track `:hover` from pointer
-  enter/leave instead of only adding it after a drag, and resync the pointer
-  flag on release so hover clears reliably.
-
-Upstream tracking for these and related open issues:
-
-- [nimui#2](https://github.com/ghazalialshafi/nimui/issues/2) — focus disposal,
-  messageBox close bridge, menubar hover and deferred dialog callbacks (first
-  four local patches above).
-- [nimui#5](https://github.com/ghazalialshafi/nimui/issues/5) — splitter gripper
-  `:hover` tracking and clearing (`nimui-splitter-hover.patch`).
-- [nimui#6](https://github.com/ghazalialshafi/nimui/issues/6) — text-field mouse
-  down resets selection under overlapping popups/modals
-  (`nimui-textfield-click.patch`).
+Tabora no longer carries local NimUI patches. NimUI `c0a20d3` includes the
+focus-disposal, message-box close callback, menubar hover, deferred-dialog
+dispose, text-field click routing and splitter gripper hover fixes, plus native
+multi-window support and syntax-highlighting optimizations. The upstream
+tracking issues ([nimui#2](https://github.com/ghazalialshafi/nimui/issues/2),
+[nimui#5](https://github.com/ghazalialshafi/nimui/issues/5),
+[nimui#6](https://github.com/ghazalialshafi/nimui/issues/6)) are resolved by
+that revision.
 
 ## Icons and font
 

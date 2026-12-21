@@ -2,7 +2,7 @@
 ## render only the visible page/window. Thresholds are deliberately loose so
 ## the test catches accidental full-table loads rather than normal jitter.
 
-import std/[os, strutils, times, osproc, math]
+import std/[os, strutils, times, math]
 import nimui/core/component
 import nimui/core/screen
 import nimui/containers/table_view
@@ -29,9 +29,42 @@ createDir(cfg)
 createDir(work)
 putEnv("XDG_CONFIG_HOME", cfg)
 
+# Read the current resident set size directly from the OS instead of shelling
+# out to `ps`, which is blocked in some sandboxed test runners.
+when defined(macosx):
+  type MachTaskBasicInfoRec = object
+    virtualSize: uint64
+    residentSize: uint64
+    residentSizeMax: uint64
+    userTimeSec: int32
+    userTimeUsec: int32
+    systemTimeSec: int32
+    systemTimeUsec: int32
+    policy: int32
+    suspendCount: uint32
+
+  var machTaskSelf {.importc: "mach_task_self_", header: "<mach/mach_init.h>".}: uint32
+  proc taskInfo(task: uint32, flavor: int32, info: ptr MachTaskBasicInfoRec,
+                count: ptr uint32): int32 {.importc: "task_info", header: "<mach/mach.h>".}
+
+  const
+    MachTaskBasicInfo = 20
+    MachTaskBasicInfoCount = 12
+
 proc rssKb(): int =
-  let raw = execProcess("ps -o rss= -p " & $getCurrentProcessId())
-  parseInt(raw.strip())
+  when defined(macosx):
+    var info: MachTaskBasicInfoRec
+    var count = uint32(MachTaskBasicInfoCount)
+    if taskInfo(machTaskSelf, MachTaskBasicInfo, addr info, addr count) != 0:
+      raise newException(OSError, "task_info failed while reading RSS")
+    int(info.residentSize div 1024'u64)
+  elif defined(linux):
+    for line in lines("/proc/self/status"):
+      if line.startsWith("VmRSS:"):
+        return parseInt(line.splitWhitespace()[1])
+    raise newException(OSError, "VmRSS not found in /proc/self/status")
+  else:
+    raise newException(OSError, "rssKb is not implemented on this platform")
 
 proc elapsedLabel(started: float): string =
   $(round((epochTime() - started) * 1000.0, 1)) & " ms"

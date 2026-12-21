@@ -160,12 +160,14 @@ using the supported client.
 
 - [!] Native application menu on macOS/Windows if NimUI gains a platform hook; otherwise keep the
       in-window menu documented as a framework limitation.
-      **Blocked:** NimUI `3c6a85c` has no native OS menu hook for the sdl + pixie backend; the
+      **Blocked:** NimUI `c0a20d3` has no native OS menu hook for the sdl + pixie backend; the
       maintainer does not plan to add one there. The in-window File/Edit/View/Tools/Help menu
       remains and is documented in `README.md` and `PLAN.md`.
-- [!] Native multi-window support; dialogs remain in-window modals.
-      **Blocked:** NimUI `3c6a85c` has a single native SDL window; upstream plans multi-window
-      support but it requires deeper backend changes.
+- [ ] Native multi-window workspaces; dialogs remain in-window modals per window.
+      NimUI `c0a20d3` provides `NativeWindow`/`openWindow`/`withWindow` and per-window
+      `Screen`, focus, tooltips and damage state. Tabora still runs one workspace window;
+      adopting separate workspaces requires per-window session state plus wrapping deferred
+      callbacks (`callLater`, worker results, file dialogs) in `app.withWindow`.
 - [x] Text editing commands: Edit menu drives the focused text input with Undo, Redo, Cut, Copy,
       Paste and Select All using NimUI's `text_edit_commands`/clipboard hooks; enablement follows
       focus, selection, read-only state and undo history. Programmatic SQL loads clear history and
@@ -174,10 +176,11 @@ using the supported client.
       uncommitted; `options.onScaleChanged` re-applies Tabora's CSS and rebuilds the main window at
       the new display scale while preserving database/SQL state. Covered by
       `tests/window_lifecycle_test.nim` and `tests/render_hidpi_test.nim`.
-- [x] Adopt upstream NimUI `3c6a85c` package layout (`import nimui` umbrella), HiDPI/`@2x` assets,
-      styled text spans, bold font (Source Sans 3 Bold), monospace SQL editor fallback and
-      dirty-rectangle renderer. Removed the obsolete HiDPI, text-colors and tooltip-dispose patches;
-      remaining upstream bugs are tracked in `patches/` and documented in `README.md`.
+- [x] Adopt upstream NimUI `c0a20d3` (`import nimui` umbrella), HiDPI/`@2x` assets, styled text
+      spans, bold font (Source Sans 3 Bold), monospace SQL editor fallback, dirty-rectangle
+      renderer and native multi-window capable backend. All six lifecycle fixes previously carried
+      in `patches/` are merged upstream, so the patch directory was removed; `README.md` and
+      `PLAN.md` document the new pin.
 - [x] Keyboard shortcut audit (open/new/save/revert/refresh/tab switching/SQL execute).
       Ctrl+O/N/S/R/W/Q, F5, Ctrl+1/2/3 and SQL Ctrl+Enter match the menu/tooltip labels and are
       covered by `tests/polish_ui_test.nim` (selection or statement at caret in SQL editor).
@@ -186,17 +189,20 @@ using the supported client.
       Insert/Delete Row, Copy Cell (read-only actions disabled on views). Outside-click dismissal
       and item actions are covered by `tests/polish_ui_test.nim`.
 - [!] Column resizing and reordering in the data grid (requires NimUI support or a local grid).
-      **Blocked:** NimUI `3c6a85c`'s `header`/`tableview` exposes no column resize or reorder API.
+      **Blocked:** NimUI `c0a20d3`'s `header`/`tableview` exposes no column resize or reorder API.
       Columns use computed starting widths; implementing this requires upstream support or a
       local grid replacement.
 - [x] SQL editor improvements: syntax highlighting, line numbers, current-statement execution, history.
       Keywords, strings, comments, numbers, parameters and operators are colored live through
-      NimUI styled text spans (`setStyleSpans`) fed by Tabora's SQL tokenizer; the tokenizer is
-      covered by `tests/sql_highlight_test.nim` and span updates by `tests/polish_ui_test.nim`.
-      The editor/gutter use a monospace font. Line-number gutter tracks vertical scroll; selection runs
-      verbatim, otherwise the statement at the caret runs (trigger-aware). History persists as JSON
-      (`sql_history.json`, newest first, deduplicated, capped at 20) and has a History popup with
-      Clear. Covered by `tests/sql_text_test.nim`, `tests/recent_test.nim` and `tests/polish_ui_test.nim`.
+      NimUI styled text spans (`setStyleSpans`) fed by Tabora's SQL tokenizer. The tokenizer walks
+      UTF-8 bytes without per-token allocations and matches keywords in place; gutter/span refresh
+      work is coalesced to one pass per pump and unchanged spans skip invalidation. Covered by
+      `tests/sql_highlight_test.nim`, `tests/sql_highlight_perf_test.nim` and
+      `tests/polish_ui_test.nim`. The editor/gutter use a monospace font. Line-number gutter tracks
+      vertical scroll; selection runs verbatim, otherwise the statement at the caret runs
+      (trigger-aware). History persists as JSON (`sql_history.json`, newest first, deduplicated,
+      capped at 20) and has a History popup with Clear. Covered by `tests/sql_text_test.nim`,
+      `tests/recent_test.nim` and `tests/polish_ui_test.nim`.
 - [x] Import/export (CSV/SQL dump).
       File menu actions for CSV import, SQL import, table CSV export and database SQL dump.
       CSV import supports delimiter/encoding/column mapping, preview, header/headerless and
@@ -218,7 +224,7 @@ using the supported client.
       ~1–2 ms; 20 paged fetches ~13 ms (RSS ~8 → ~16 MB); UI opens first page in ~22 ms and
       realizes 26 visible rows (app RSS ~35 MB total). The grid holds only the loaded page/window.
 - [!] Accessibility pass for the native backend.
-      **Blocked:** NimUI `3c6a85c` only emits ARIA metadata in its DOM backend; the sdl + pixie
+      **Blocked:** NimUI `c0a20d3` only emits ARIA metadata in its DOM backend; the sdl + pixie
       backend has no accessibility API (roles, accessible names, VoiceOver/screen reader bridge).
       Visible labels, button tooltips and keyboard shortcuts were audited, but a native
       accessibility pass cannot be completed until NimUI exposes native accessibility support.

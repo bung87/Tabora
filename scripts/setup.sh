@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
-# Fetch and patch the pinned NimUI checkout plus its Pixie dependencies.
+# Fetch the pinned NimUI checkout plus its Pixie dependencies.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DEPS="$ROOT/.deps"
 NIMUI="$DEPS/nimui"
 NIMUI_URL="https://github.com/ghazalialshafi/nimui.git"
-NIMUI_COMMIT="3c6a85c0d62dc9b41d3399d52a3d8ea804ee3529"
-PATCH_DIR="$ROOT/patches"
+NIMUI_COMMIT="c0a20d3077f3c8a3f8e3f71e35a403f9a453d6c1"
 
 if ! command -v nim >/dev/null 2>&1; then
   echo "error: Nim is required (>= 2.2). Install it first." >&2
@@ -29,21 +28,12 @@ if ! git -C "$NIMUI" cat-file -e "$NIMUI_COMMIT^{commit}" 2>/dev/null; then
   git -C "$NIMUI" fetch -q --depth 1 origin "$NIMUI_COMMIT"
 fi
 
-# .deps/nimui is a managed dependency: reset tracked files to the pinned commit,
-# then apply Tabora's remaining local bugfix patches. Untracked Pixie deps/ are
-# left untouched. HiDPI, syntax-highlight spans and tooltip disposal are now
-# upstream and need no patches.
+# .deps/nimui is a managed dependency: reset tracked files to the pinned commit.
+# Untracked Pixie deps/ are left untouched. All lifecycle fixes Tabora used to
+# carry as local patches are included in c0a20d3, so no patches are applied.
 echo "==> pinning NimUI to ${NIMUI_COMMIT:0:8}"
 git -C "$NIMUI" checkout -q --force "$NIMUI_COMMIT"
 git -C "$NIMUI" reset -q --hard "$NIMUI_COMMIT"
-
-echo "==> applying Tabora bugfix patches"
-for patch in "$PATCH_DIR"/*.patch; do
-  if ! git -C "$NIMUI" apply "$patch"; then
-    echo "error: $patch does not apply to ${NIMUI_COMMIT:0:8}" >&2
-    exit 1
-  fi
-done
 
 echo "==> fetching Pixie stack"
 "$NIMUI/tools/setup_deps.sh"

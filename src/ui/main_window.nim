@@ -145,6 +145,8 @@ type
     sqlEditor: TextArea
     sqlGutter: Label
     sqlGutterScroll: VerticalScroll
+    sqlGutterRendered: string
+    sqlRefreshPending: bool
     sqlResultHost: VBox
     sqlStatus: Label
     statusDb: Label
@@ -401,6 +403,8 @@ proc columnAt*(w: MainWindow, screenX, screenY: float): int
 
 proc refreshSqlGutter(w: MainWindow)
 proc refreshSqlHighlight(w: MainWindow)
+proc scheduleSqlRefresh(w: MainWindow)
+proc setSqlText*(w: MainWindow, text: string)
 
 proc updateSqlGutter(w: MainWindow)
 
@@ -824,8 +828,7 @@ proc newMainWindow*(actions: WindowActions): MainWindow =
   w.onClick("sqlExecute", proc() = actions.onRunSql())
   w.onClick("sqlExecuteAll", proc() = actions.onRunSqlScript())
   w.onClick("sqlClear", proc() =
-    w.setSqlEditorText("")
-    w.updateEditActions())
+    w.setSqlText(""))
   w.onClick("sqlHistory", proc() = w.showSqlHistoryMenu())
 
   w.browseTable.registerEvent(EventChange, proc(e: UIEvent) =
@@ -850,9 +853,8 @@ proc newMainWindow*(actions: WindowActions): MainWindow =
       w.actions.onBrowseCellCancel())
 
   w.sqlEditor.registerEvent(EventChange, proc(e: UIEvent) =
-    w.refreshSqlGutter()
-    w.refreshSqlHighlight()
-    w.updateEditActions())
+    w.updateEditActions()
+    w.scheduleSqlRefresh())
   w.refreshSqlGutter()
   w.refreshSqlHighlight()
   w.updateEditActions()
@@ -1407,15 +1409,21 @@ proc updateSqlGutter(w: MainWindow) =
   var lines: seq[string]
   for i in first ..< min(total, first + visible):
     lines.add $(i + 1)
-  w.sqlGutter.text = lines.join("\n")
+  let rendered = lines.join("\n")
+  if rendered != w.sqlGutterRendered:
+    w.sqlGutterRendered = rendered
+    w.sqlGutter.text = rendered
 
 proc refreshSqlHighlight(w: MainWindow) =
   if w.sqlEditor.isNil: return
   let text = w.sqlEditor.text
-  var spans: seq[TextSpan]
+  var spans = newSeqOfCap[TextSpan](text.len div 4)
   for token in highlightSql(text):
     spans.add newSpan(token.start, token.finish - token.start,
                       sqlHighlightRgb(token.kind))
+  # Key repeat and other non-visual refreshes can leave the spans unchanged;
+  # skip the Data invalidation when the result is identical.
+  if spans == w.sqlEditor.styleSpans(): return
   w.sqlEditor.setStyleSpans(spans)
 
 proc refreshSqlGutter(w: MainWindow) =
@@ -1429,9 +1437,22 @@ proc refreshSqlGutter(w: MainWindow) =
       if not self.sqlGutter.isNil and not self.sqlGutter.isDisposed:
         self.updateSqlGutter()))
 
+proc scheduleSqlRefresh(w: MainWindow) =
+  ## Coalesce editor change events to one gutter + highlight pass per pump.
+  if w.sqlRefreshPending: return
+  w.sqlRefreshPending = true
+  let self = w
+  callLater(proc() =
+    if not self.sqlRefreshPending: return
+    self.sqlRefreshPending = false
+    if self.root.isNil or self.root.isDisposed: return
+    self.refreshSqlGutter()
+    self.refreshSqlHighlight())
+
 proc sqlText*(w: MainWindow): string = w.sqlEditor.text
 proc setSqlText*(w: MainWindow, text: string) =
   w.setSqlEditorText(text)
+  w.sqlRefreshPending = false
   w.refreshSqlGutter()
   w.refreshSqlHighlight()
   w.updateEditActions()
