@@ -239,7 +239,10 @@ multi-window support and syntax-highlighting optimizations. The upstream
 tracking issues ([nimui#2](https://github.com/ghazalialshafi/nimui/issues/2),
 [nimui#5](https://github.com/ghazalialshafi/nimui/issues/5),
 [nimui#6](https://github.com/ghazalialshafi/nimui/issues/6)) are resolved by
-that revision.
+that revision. `scripts/setup.sh` checks out NimUI `c0a20d3` and runs its pinned
+`tools/setup_deps.sh` for the Pixie stack instead of using Nimble resolution:
+`nimui.nimble` declares only broad `>=` ranges (and Pixie asks for `zippy#head`),
+so it does not pin all transitive dependencies Tabora is verified against.
 
 ## Icons and font
 

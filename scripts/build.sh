@@ -5,8 +5,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-if [ ! -d "$ROOT/.deps/nimui" ]; then
-  echo "NimUI is missing. Run scripts/setup.sh first." >&2
+if [ ! -d "$ROOT/.deps/nimui/src/nimui" ] || [ ! -d "$ROOT/.deps/nimui/deps/pixie/src" ]; then
+  echo "NimUI or its Pixie stack is missing. Run scripts/setup.sh first." >&2
   exit 1
 fi
 

@@ -32,6 +32,9 @@ Build notes:
   `src/nimui/…`). Tabora vendors it under `.deps/nimui` (pinned by `scripts/setup.sh`)
   and configures `--path` to `.deps/nimui/src`; application code uses `import nimui` where
   the umbrella covers the components and `import nimui/<module>` for the rest.
+- Dependencies are pinned by `scripts/setup.sh` (NimUI commit plus NimUI's
+  `tools/setup_deps.sh`) rather than Nimble resolution: `nimui.nimble` only carries broad
+  version ranges and does not pin the full Pixie stack (Pixie still asks for `zippy#head`).
 - The native binary loads `libSDL3.dylib` / `libSDL3.so` / `SDL3.dll` at runtime.
   On macOS: `DYLD_LIBRARY_PATH=/opt/homebrew/lib` unless SDL3 is in a system loader path.
 - Compile with `--noNimblePath` and `-mm:arc`, as required by NimUI.
@@ -90,7 +93,7 @@ Deferred callbacks (`callLater`, timers, validation, file-dialog results) execut
 main-window context, so any future secondary-window UI work must wrap updates in
 `app.withWindow`.
 
-Previously listed limitations that are gone in `3c6a85c`/`c0a20d3`: no syntax highlighting in `textarea`,
+Previously listed limitations that are gone in `c0a20d3`: no syntax highlighting in `textarea`,
 no cell editing/row headers, no undo/redo/select-all, no bold font, no close hook, no HiDPI or
 dynamic DPI migration, no package/unified import, no single-line/clipped table cells, and no
 tooltip-dispose safety. Tabora still uses explicit Edit Cell dialogs and a compact `#` column
@@ -151,6 +154,7 @@ src/
     state.nim                   UI-independent application state
     recent.nim                  recent databases, preferences, SQL history (JSON)
     sql_text.nim                SQL splitting and statement-at-caret helpers
+    sql_highlight.nim           allocation-free SQL tokenizer for styled spans
     security_scoped_bookmarks.nim  macOS security-scoped file bookmarks
   database/
     types.nim                   DbValue, schema, query result, DbError
@@ -166,12 +170,18 @@ src/
     theme.nim                   Tabora CSS overrides (Source Sans 3 regular/bold, monospace SQL)
     grid.nim                    QueryResult → TableView data mapping
     dialogs.nim                 edit/create/error dialogs
+    variant_helpers.nim         DbValue ↔ NimUI variant conversion helpers
 resources/                      icons (logical + @2x), Source Sans 3 regular/bold, licenses
 tests/
   db_test.nim                   real SQLite integration tests
   recent_test.nim               recent databases + SQL history persistence
   sql_text_test.nim             statement splitting + cursor statement selection
+  sql_highlight_test.nim        SQL tokenizer spans and quoting rules
+  sql_highlight_perf_test.nim   large-script highlighting latency/scaling
+  streaming_test.nim            CSV streaming, encoding and column mapping
+  sql_script_test.nim           multi-statement scripts and rollback atomicity
   import_export_test.nim        CSV/SQL dump import/export (FKs, chunking)
+  import_export_gui_test.nim    file-dialog hooks, import/export UI and cancel
   schema_ui_test.nim            view/index/trigger/table edit/drop/revert
   app_integration_test.nim      real database through the application controller
   long_text_ui_test.nim         300 rows of ~15 KB text: row height + scroll regression
@@ -179,6 +189,7 @@ tests/
   large_table_test.nim          100k rows: latency, RSS and bounded UI loading
   polish_ui_test.nim            context menus, gutter, history, shortcuts, Edit commands
   window_lifecycle_test.nim     close guard prompt + scale-change UI rebuild
+  menu_hover_test.nim           menubar hover state cleanup
   render_test.nim               headless UI render smoke test (1x)
   render_hidpi_test.nim         headless UI render smoke test (2x)
 examples/
