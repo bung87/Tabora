@@ -213,9 +213,7 @@ tests/
   render_test.nim               headless UI render smoke test (1x)
   render_hidpi_test.nim         headless UI render smoke test (2x)
 examples/
-  sample.sql                    demo schema/data (scripts/make_sample_db.sh)
-scripts/
-  make_sample_db.sh
+  sample.sql                    demo schema/data (recreated by `nimble sampleDb`)
 nimpacker/
   meta.nims, post_build.nims
 tabora.nimble                 dependencies, app metadata and `nimble macos` task

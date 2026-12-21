@@ -49,19 +49,6 @@ nimble macos                    # nimpacker build -> build/macos/Release/Tabora.
 open build/macos/Release/Tabora.app
 ```
 
-Tabora declares its build dependencies and application metadata in
-`tabora.nimble` but is distributed as an application, not installed as a Nimble
-package. NimUI is consumed as an installed Nimble package (`src/nimui.nim`
-umbrella + `src/nimui/…`); Tabora uses the unified `import nimui` API where the
-umbrella covers the components it needs (the rest use `import nimui/<module>`).
-
-NimUI is consumed directly from the upstream repository at the commit pinned in
-`tabora.nimble` (upstream NimUI ships its HaxeUI theme assets inside the Nimble
-package and embeds them at compile time). Tabora keeps only its own resources
-(icons, Source Sans 3 fonts, third-party licenses) under `resources/` and
-registers that resource root before NimUI initialises the toolkit, so the same
-files are used in development and inside the application bundle.
-
 NimPacker builds a self-contained macOS application bundle with resources, app
 icon and `libSDL3.dylib` inside `Contents/`, ad-hoc signed by
 `nimpacker/post_build.nims`. The direct command is:
@@ -73,7 +60,7 @@ nimpacker build --target macos --release --icon=resources/icons/128/sqlite.png
 To package a `.dmg`, run `nimpacker pack --target macos --release
 --icon=resources/icons/128/sqlite.png` (requires `create-dmg`).
 
-Open `examples/shop.db` (create it with `scripts/make_sample_db.sh` if needed)
+Open `examples/shop.db` (recreate it with `nimble sampleDb` if needed)
 to explore the demo schema: tables, views, indexes and a trigger.
 
 ### Running without NimPacker
@@ -102,6 +89,7 @@ application code itself is platform-neutral.
 ## Tests
 
 ```sh
+nimble sampleDb   # recreate examples/shop.db from examples/sample.sql
 nimble test
 ```
 
@@ -179,9 +167,8 @@ src/ui/grid.nim             dense TableView construction
 src/ui/dialogs.nim          form/about/help dialogs
 src/ui/theme.nim            Tabora CSS overrides (regular + bold UI font, monospace SQL)
 tests/                      real-database, lifecycle, scale and headless rendering tests
-tabora.nimble               build dependencies, app metadata, `nimble test` and `nimble macos` tasks
+tabora.nimble               build dependencies, app metadata, `nimble sampleDb`, `nimble test` and `nimble macos` tasks
 nimpacker/                  NimPacker metadata and macOS post-build resource/SDL3 bundling
-scripts/                    sample database generator
 ```
 
 Rules kept by the code:
