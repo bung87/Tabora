@@ -42,8 +42,8 @@ block createData:
   db.commitTransaction()
   db.close()
 
-applyTaboraTheme()
 addAssetRoot(Root / "resources")
+applyTaboraTheme()
 let scr = screen.instance()
 scr.width = 1200
 scr.height = 800

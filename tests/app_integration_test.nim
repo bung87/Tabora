@@ -24,8 +24,8 @@ let configDir = getTempDir() / ("tabora_test_config_" & $getCurrentProcessId())
 createDir(configDir)
 putEnv("XDG_CONFIG_HOME", configDir)
 
-applyTaboraTheme()
 addAssetRoot(Resources)
+applyTaboraTheme()
 let scr = screen.instance()
 scr.width = 1200
 scr.height = 800

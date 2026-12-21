@@ -229,11 +229,11 @@ using the supported client.
       Visible labels, button tooltips and keyboard shortcuts were audited, but a native
       accessibility pass cannot be completed until NimUI exposes native accessibility support.
 - [~] Windows and Linux packaging; macOS `.app` bundle with icons and font.
-      macOS `.app` bundle is implemented by `scripts/package_macos.sh` and verified locally
-      (`dist/Tabora.app`: `Info.plist`, `Tabora.icns`, bundled font/icons, bundled
-      `libSDL3.dylib` + license, ad-hoc signed; bundled executable launched and wrote a smoke
-      screenshot). Windows and Linux packaging scripts/builds are not verified on this macOS
-      arm64 machine; no support is claimed for them yet.
+      macOS `.app` bundle is built by NimPacker (`nimble macos` / `nimpacker build`) and
+      verified locally (`build/macos/Release/Tabora.app`: `Info.plist`, app icon, bundled
+      font/icons and resources, bundled `libSDL3.dylib` + license, ad-hoc signed; bundled
+      executable launched and wrote a smoke screenshot). Windows and Linux packaging builds
+      are not verified on this macOS arm64 machine; no support is claimed for them yet.
 - [x] Replace remaining Oxygen fallbacks if better Oxygen artwork exists.
       Audited `index`, `trigger`, `filter` and `clear_filter`: they are documented user-provided
       SVG-derived artwork in `resources/icons/ATTRIBUTION.md`. No verified better upstream

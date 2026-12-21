@@ -30,8 +30,8 @@ block createDb:
   discard db.execute("CREATE TABLE log (id INTEGER PRIMARY KEY, note TEXT)")
   db.close()
 
-applyTaboraTheme()
 addAssetRoot(Root / "resources")
+applyTaboraTheme()
 let scr = screen.instance()
 scr.width = 1200
 scr.height = 800

@@ -43,8 +43,8 @@ block createDb:
   discard db.execute("INSERT INTO items (name, note) VALUES ('beta', 'second')")
   db.close()
 
-applyTaboraTheme()
 addAssetRoot(Root / "resources")
+applyTaboraTheme()
 let scr = screen.instance()
 scr.width = 1200
 scr.height = 800

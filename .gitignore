@@ -1,11 +1,10 @@
-# Local pinned dependencies and build products
-.deps/
+# Build products
 build/
 dist/
+.nimpacker_cache/
 nimcache/
 rnimcache/
 dnimcache/
-nimbledeps/
 
 # Compiled binaries and libraries
 *.o
@@ -39,3 +38,6 @@ tests/tmp/
 *.swp
 *~
 *.log
+nimble.develop
+nimble.paths
+nimbledeps

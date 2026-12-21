@@ -34,6 +34,11 @@ proc addResourceRoots() =
       "Tabora resources were not found. Expected ./resources next to the executable, " &
       "Contents/Resources in a macOS app bundle, or at " & devResources & ".")
 
+# Register Tabora's resource roots before NimUI initialises the toolkit: app.init
+# loads the built-in themes/module data from the asset roots (NimUI is a library
+# package and no longer ships its assets).
+addResourceRoots()
+
 let app = newAppImpl()
 app.options.title = "Tabora"
 app.options.width = 1200
@@ -41,7 +46,6 @@ app.options.height = 800
 app.options.minWidth = 900
 app.options.minHeight = 600
 app.init(proc() =
-  addResourceRoots()
   # NimUI detects the backing-store scale, applies it to CSS/XML/bitmaps and
   # keeps screen.width/height in backing pixels; Tabora's own code uses px()
   # and @2x assets from the same scale.

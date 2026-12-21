@@ -42,8 +42,8 @@ block createDb:
                      "title TEXT COLLATE NOCASE CHECK(length(title) > 0)) STRICT")
   db.close()
 
-applyTaboraTheme()
 addAssetRoot(Root / "resources")
+applyTaboraTheme()
 let scr = screen.instance()
 scr.width = 1200
 scr.height = 800

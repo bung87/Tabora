@@ -1,9 +1,12 @@
 # Tabora — Implementation Plan
 
 Status: **Phase 1 verified; SQLite MVP and Milestone 5 polish implemented.**
-Updated to NimUI `c0a20d3` (proper `nimui` package layout with unified `import nimui`,
-upstream HiDPI, styled text spans, bold fonts, text edit commands, close/scale hooks,
-dirty-rectangle rendering, native multi-window support and merged lifecycle fixes). libSQL, DuckDB and Turso are planned but **not
+Updated to the NimUI revision pinned in `tabora.nimble` (a fork commit from upstream `c0a20d3`:
+proper `nimui` package layout with unified `import nimui`, upstream HiDPI, styled text spans,
+bold fonts, text edit commands, close/scale hooks, dirty-rectangle rendering, native multi-window
+support and merged lifecycle fixes, plus strict Nimble dependency pins and an optional-assets
+change so the library installs and compiles without bundling repo assets; Tabora copies the
+theme assets it needs under `resources/`). libSQL, DuckDB and Turso are planned but **not
 implemented or claimed** yet. See `ROADMAP.md` for the database expansion order.
 
 Tabora is a native desktop database browser/editor built with **NimUI** (Nim port of HaxeUI).
@@ -19,8 +22,8 @@ Rendering is SDL3 + Pixie (CPU raster). It is not a web app and has no browser U
 |---|---|
 | Repository inspected | `ghazalialshafi/nimui` at commit `c0a20d3` (native multi-window support, optimized syntax highlighting and merged Tabora lifecycle fixes; previous pin `3c6a85c`, 2026-12-21) |
 | Nim version | 2.2.12 (arm64) |
-| Native dependencies | Pixie stack pinned by `tools/setup_deps.sh`; SDL3 3.4.22 installed via Homebrew |
-| macOS arm64 build | **Passed**: Tabora builds with `import nimui` and `--noNimblePath` |
+| Native dependencies | Pixie stack pinned in `nimui.nimble` and installed by Nimble; SDL3 3.4.22 installed via Homebrew |
+| macOS arm64 build | **Passed**: Tabora builds with `import nimui` via the Nimble package path |
 | Native window | **Passed**: 1200×800 window with scale detection, minimum 900×600, close hook |
 | HiDPI/Retina | **Upstream**: high-density SDL window, backing-pixel renderer and mouse mapping, UI scale for CSS/theme/XML/bitmaps, `@2x` asset convention, scale-change callback. Verified at 2× on macOS (screen 2400×1600 for a 1200×800-point window). |
 | Headless rendering | **Passed**: Pixie `renderScreen` renders the component tree without a window |
@@ -28,16 +31,30 @@ Rendering is SDL3 + Pixie (CPU raster). It is not a web app and has no browser U
 
 Build notes:
 
-- NimUI is laid out as a Nimble package (`nimui.nimble`, `src/nimui.nim` umbrella and
-  `src/nimui/…`). Tabora vendors it under `.deps/nimui` (pinned by `scripts/setup.sh`)
-  and configures `--path` to `.deps/nimui/src`; application code uses `import nimui` where
-  the umbrella covers the components and `import nimui/<module>` for the rest.
-- Dependencies are pinned by `scripts/setup.sh` (NimUI commit plus NimUI's
-  `tools/setup_deps.sh`) rather than Nimble resolution: `nimui.nimble` only carries broad
-  version ranges and does not pin the full Pixie stack (Pixie still asks for `zippy#head`).
+- NimUI is a Nimble package (`nimui.nimble`, `src/nimui.nim` umbrella and
+  `src/nimui/…`). Tabora declares the pinned NimUI commit in `tabora.nimble`;
+  `nimble install --depsOnly` installs NimUI and its dependencies, and
+  application code uses `import nimui` where the umbrella covers the components
+  and `import nimui/<module>` for the rest.
+- NimUI does not ship or embed theme assets in installed packages. Tabora copies
+  the subset it needs (module XML, `kha_module.xml`, English locale, default/shared/
+  atlas styles, Roboto fallback font) into `resources/haxeui-core/` and
+  `resources/styles/`, registers its resource root before `app.init`, and is then
+  served by NimUI's disk asset lookup (`assetsDirOnDisk`, `<exe dir>/assets`,
+  `addAssetRoot` roots). The same assets are copied into the macOS bundle by
+  `nimpacker/post_build.nims`.
+- NimUI's `nimui.nimble` pins the full Pixie stack (pixie 6.1.0, vmath 3.0.0,
+  chroma 1.0.0, bumpy 1.1.3, flatty 0.4.0, zippy 0.10.20, nimsimd 1.3.2,
+  crunchy 0.1.11) with exact versions, replacing the old setup script and
+  `nim.cfg` path configuration. Tabora is an application, so it only uses Nimble
+  to install dependencies and is not itself installed as a Nimble package.
 - The native binary loads `libSDL3.dylib` / `libSDL3.so` / `SDL3.dll` at runtime.
   On macOS: `DYLD_LIBRARY_PATH=/opt/homebrew/lib` unless SDL3 is in a system loader path.
-- Compile with `--noNimblePath` and `-mm:arc`, as required by NimUI.
+- Compile with Nim's normal Nimble package path and no project-specific `--mm` override.
+  NimPacker drives application builds and packaging (`nimble macos` / `nimpacker build`):
+  `tabora.nimble` provides `srcDir`/`bin` metadata for NimPacker and only declares
+  dependencies for `nimble install --depsOnly`. `nimpacker/post_build.nims` copies
+  resources, bundles SDL3, installs the macOS launcher and ad-hoc signs the bundle.
 
 ### 1.2 NimUI capabilities confirmed in source
 
@@ -101,11 +118,17 @@ by choice (full-value transaction editing), rather than inline cell editors/row 
 
 ### 1.4 Dependencies and licenses
 
-- NimUI: MIT; port of HaxeUI (MIT). Tabora pins `c0a20d3`; no local patches are carried.
+- NimUI: MIT; port of HaxeUI (MIT). Tabora consumes a pinned fork commit via
+  `tabora.nimble`: upstream `c0a20d3` plus NimUI's strict Nimble dependency pins
+  and a library-consumer change that makes theme assets optional/disk-loaded
+  instead of compile-time embedded.
   HiDPI, text-colors/syntax highlighting, tooltip disposal and the lifecycle fixes
   (focus disposal, message-box close bridge, menu-bar hover, deferred-dialog guards,
   text-field click routing, splitter gripper hover) are all upstream.
-- Pixie stack: MIT (fetched by NimUI's setup script).
+- HaxeUI theme assets copied into `resources/` (stylesheets, images, locale
+  strings) and the Roboto fallback font: HaxeUI MIT / Roboto SIL OFL 1.1; see
+  `resources/licenses/HAXEUI-MIT.txt` and `resources/styles/default/Roboto-OFL.txt`.
+- Pixie stack: MIT (exact versions pinned in `nimui.nimble`, installed by Nimble).
 - SDL3: zlib. Linked dynamically as a system dependency in development builds; the macOS
   `.app` bundle script copies `libSDL3.dylib` and its license into the bundle.
 - Oxygen Icons: LGPL-3.0+; attribution and license are in `resources/icons/`. Index, trigger and
@@ -171,7 +194,7 @@ src/
     grid.nim                    QueryResult → TableView data mapping
     dialogs.nim                 edit/create/error dialogs
     variant_helpers.nim         DbValue ↔ NimUI variant conversion helpers
-resources/                      icons (logical + @2x), Source Sans 3 regular/bold, licenses
+resources/                      icons (logical + @2x), Source Sans 3, HaxeUI theme assets, licenses
 tests/
   db_test.nim                   real SQLite integration tests
   recent_test.nim               recent databases + SQL history persistence
@@ -195,7 +218,10 @@ tests/
 examples/
   sample.sql                    demo schema/data (scripts/make_sample_db.sh)
 scripts/
-  setup.sh, build.sh, run.sh, make_sample_db.sh, run_all.sh, package_macos.sh
+  make_sample_db.sh, run_all.sh
+nimpacker/
+  meta.nims, post_build.nims
+tabora.nimble                 dependencies, app metadata and `nimble macos` task
 ```
 
 Rules enforced by the implementation:
@@ -326,8 +352,10 @@ Automated:
 - `tests/render_hidpi_test.nim`: headless UI render at 2× (2400×1600 and 1800×1200), writing
   PNGs to `/tmp` for visual inspection without a window.
 - `TABORA_SCREENSHOT=/path/to/out.png build/tabora`: capture the native framebuffer at startup.
-- `scripts/package_macos.sh`: assemble `dist/Tabora.app`, validate `Info.plist`, ad-hoc sign and
-  verify the bundle; smoke-tested by running the bundled executable and writing a screenshot.
+- `nimpacker build --target macos --release --icon=resources/icons/128/sqlite.png`
+  (also exposed as `nimble macos`): produce `build/macos/Release/Tabora.app`;
+  `nimpacker/post_build.nims` copies resources, bundles `libSDL3.dylib` and its
+  license, installs the launcher, then signs and verifies the bundle.
 
 Manual on macOS:
 

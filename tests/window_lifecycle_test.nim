@@ -23,8 +23,8 @@ createDir(cfg)
 createDir(work)
 putEnv("XDG_CONFIG_HOME", cfg)
 
-applyTaboraTheme()
 addAssetRoot(Root / "resources")
+applyTaboraTheme()
 let scr = screen.instance()
 scr.width = 1200
 scr.height = 800

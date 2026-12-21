@@ -57,8 +57,8 @@ block writeLargeSql:
   lines.add "COMMIT;\n"
   writeFile(largeSqlPath, lines)
 
-applyTaboraTheme()
 addAssetRoot(Root / "resources")
+applyTaboraTheme()
 let scr = screen.instance()
 scr.width = 1200
 scr.height = 800

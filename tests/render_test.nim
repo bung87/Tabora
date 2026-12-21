@@ -14,8 +14,8 @@ import ../src/ui/main_window
 import ../src/ui/grid
 
 proc buildAndRender(width, height: int, path: string) =
-  applyTaboraTheme()
   addAssetRoot(getCurrentDir() / "resources")
+  applyTaboraTheme()
   let scr = screen.instance()
   scr.width = float(width)
   scr.height = float(height)
