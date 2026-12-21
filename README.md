@@ -102,7 +102,7 @@ application code itself is platform-neutral.
 ## Tests
 
 ```sh
-scripts/run_all.sh
+nimble test
 ```
 
 - `tests/db_test.nim` — real SQLite file: schema metadata, parameters, paging,
@@ -179,9 +179,9 @@ src/ui/grid.nim             dense TableView construction
 src/ui/dialogs.nim          form/about/help dialogs
 src/ui/theme.nim            Tabora CSS overrides (regular + bold UI font, monospace SQL)
 tests/                      real-database, lifecycle, scale and headless rendering tests
-tabora.nimble               build dependencies, app metadata and `nimble macos` task
+tabora.nimble               build dependencies, app metadata, `nimble test` and `nimble macos` tasks
 nimpacker/                  NimPacker metadata and macOS post-build resource/SDL3 bundling
-scripts/                    sample database and regression-suite runner
+scripts/                    sample database generator
 ```
 
 Rules kept by the code:

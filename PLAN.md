@@ -215,7 +215,7 @@ tests/
 examples/
   sample.sql                    demo schema/data (scripts/make_sample_db.sh)
 scripts/
-  make_sample_db.sh, run_all.sh
+  make_sample_db.sh
 nimpacker/
   meta.nims, post_build.nims
 tabora.nimble                 dependencies, app metadata and `nimble macos` task
