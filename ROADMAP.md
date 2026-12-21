@@ -205,8 +205,8 @@ using the supported client.
       `tests/polish_ui_test.nim`. The editor/gutter use a monospace font. Line-number gutter tracks
       vertical scroll; selection runs verbatim, otherwise the statement at the caret runs
       (trigger-aware). History persists as JSON (`sql_history.json`, newest first, deduplicated,
-      capped at 20) and has a History popup with Clear. Covered by `tests/sql_text_test.nim`,
-      `tests/recent_test.nim` and `tests/polish_ui_test.nim`.
+      capped at 20) and has a History popup with Clear. Covered by `tests/sql_text_test.nim`
+      and `tests/polish_ui_test.nim`.
 - [x] Import/export (CSV/SQL dump).
       File menu actions for CSV import, SQL import, table CSV export and database SQL dump.
       CSV import supports delimiter/encoding/column mapping, preview, header/headerless and

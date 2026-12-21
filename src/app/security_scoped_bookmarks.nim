@@ -64,12 +64,6 @@ when defined(macosx):
   proc popPool(pool: ObjcID) =
     sendVoid(pool, "drain")
 
-  proc createPlainBookmark(filePath: string): Option[FileBookmark] =
-    ## Apps without the app-scope bookmark entitlement (e.g. Tabora's unsigned
-    ## non-sandboxed builds) cannot create security-scoped bookmarks; fall back to
-    ## a path bookmark like the other platforms.
-    some(FileBookmark(path: filePath, bookmarkData: ""))
-
   proc createBookmarkForFile*(filePath: string): Option[FileBookmark] =
     if filePath.len == 0 or not fileExists(filePath):
       return none(FileBookmark)
@@ -79,27 +73,25 @@ when defined(macosx):
       classObject("NSURL"), sel_registerName("fileURLWithPath:".cstring),
       nsString(filePath))
     if url == nil:
-      return createPlainBookmark(filePath)
+      return none(FileBookmark)
     let data = cast[proc(a: ObjcID, s: ObjcSEL, opts: uint, keys: ObjcID,
                          rel: ObjcID, err: pointer): ObjcID {.cdecl.}](objc_msgSend)(
       url,
       sel_registerName("bookmarkDataWithOptions:includingResourceValuesForKeys:relativeToURL:error:".cstring),
       uint(BookmarkCreationWithSecurityScope), nil, nil, nil)
     if data == nil:
-      return createPlainBookmark(filePath)
+      return none(FileBookmark)
     let size = sendUint(data, "length").int
     if size <= 0:
-      return createPlainBookmark(filePath)
+      return none(FileBookmark)
     var bytes = newSeq[byte](size)
     cast[proc(a: ObjcID, s: ObjcSEL, p: pointer, n: uint) {.cdecl.}](objc_msgSend)(
       data, sel_registerName("getBytes:length:".cstring), addr bytes[0], uint(size))
     some(FileBookmark(path: filePath, bookmarkData: encode(bytes)))
 
   proc resolveBookmark*(bookmark: FileBookmark): Option[string] =
-    if bookmark.path.len == 0:
+    if bookmark.path.len == 0 or bookmark.bookmarkData.len == 0:
       return none(string)
-    if bookmark.bookmarkData.len == 0:
-      return some(bookmark.path)        # path-only fallback bookmark
     var raw: string
     try:
       raw = decode(bookmark.bookmarkData)

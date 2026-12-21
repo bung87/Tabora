@@ -195,7 +195,6 @@ src/
 resources/                      icons (logical + @2x), Source Sans 3, licenses
 tests/
   db_test.nim                   real SQLite integration tests
-  recent_test.nim               recent databases + SQL history persistence
   sql_text_test.nim             statement splitting + cursor statement selection
   sql_highlight_test.nim        SQL tokenizer spans and quoting rules
   sql_highlight_perf_test.nim   large-script highlighting latency/scaling

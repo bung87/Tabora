@@ -109,8 +109,6 @@ scripts/run_all.sh
   CRUD, transactions, error paths, query caps, prepared-statement cache,
   read-only/URI/busy-timeout opens, query timeout and cross-thread interrupt,
   and reopening.
-- `tests/recent_test.nim` — recent databases and SQL history stored as JSON,
-  ordering, deduplication, caps, stale-entry pruning and clearing.
 - `tests/sql_text_test.nim` — SQL splitting and statement-at-caret, including
   comments, quoted semicolons and trigger bodies with `CASE ... END`.
 - `tests/sql_highlight_test.nim` — SQL tokenizer spans for keywords, strings,

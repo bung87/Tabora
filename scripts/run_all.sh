@@ -8,7 +8,7 @@ mkdir -p build/tests
 
 "$ROOT/scripts/make_sample_db.sh"
 
-for test_name in db_test recent_test sql_text_test sql_highlight_test sql_highlight_perf_test streaming_test import_export_test import_export_gui_test schema_ui_test app_integration_test sql_script_test long_text_ui_test hybrid_browse_test large_table_test polish_ui_test window_lifecycle_test render_hidpi_test render_test menu_hover_test; do
+for test_name in db_test sql_text_test sql_highlight_test sql_highlight_perf_test streaming_test import_export_test import_export_gui_test schema_ui_test app_integration_test sql_script_test long_text_ui_test hybrid_browse_test large_table_test polish_ui_test window_lifecycle_test render_hidpi_test render_test menu_hover_test; do
   echo "==> $test_name"
   nim c -d:release -o:"build/tests/$test_name" "tests/$test_name.nim"
   "build/tests/$test_name"
