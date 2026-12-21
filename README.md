@@ -93,50 +93,10 @@ nimble sampleDb   # recreate examples/shop.db from examples/sample.sql
 nimble test
 ```
 
-- `tests/db_test.nim` — real SQLite file: schema metadata, parameters, paging,
-  CRUD, transactions, error paths, query caps, prepared-statement cache,
-  read-only/URI/busy-timeout opens, query timeout and cross-thread interrupt,
-  and reopening.
-- `tests/sql_text_test.nim` — SQL splitting and statement-at-caret, including
-  comments, quoted semicolons and trigger bodies with `CASE ... END`.
-- `tests/sql_highlight_test.nim` — SQL tokenizer spans for keywords, strings,
-  comments, numbers, parameters and operators; quoted identifiers are not
-  treated as keywords.
-- `tests/sql_highlight_perf_test.nim` — large-script SQL highlighting latency
-  and linear-scaling regression check.
-- `tests/streaming_test.nim` — chunk-boundary tests for the streaming CSV parser
-  and SQL script splitter, encoding conversion and CSV column mapping.
-- `tests/sql_script_test.nim` — Execute All multi-statement scripts, per-statement
-  classification, rollback atomicity, explicit transactions and read-only mode.
-- `tests/import_export_test.nim` — CSV and SQL dump export/import round trip
-  through the real application and SQLite, including transaction semantics,
-  multi-chunk tables, foreign-key ordering and ignored transaction commands,
-  plus CSV type inference and headerless imports.
-- `tests/import_export_gui_test.nim` — native file-dialog hooks, import forms,
-  export menu enablement, cancellation, CSV/SQL GUI import/export flows and
-  chunked progress/cancel for large operations.
-- `tests/schema_ui_test.nim` — rename/edit/drop of tables, views, indexes and
-  triggers, savepoint rollback on error, revert and clipboard copy.
-- `tests/app_integration_test.nim` — opens the real sample database through the
-  application controller, checks the sidebar/filter/grid wiring and executes SQL.
-- `tests/long_text_ui_test.nim` — 300 rows of ~15 KB text: grid previews stay
-  short, rows stay single-line, and scrolling offsets 500–50000 complete quickly.
-- `tests/hybrid_browse_test.nim` — 240-row `events` table with 50-row pages:
-  scroll appends pages, Prev/Next navigate and fetch on demand, pager labels,
-  row numbers and loaded-window state stay consistent.
-- `tests/large_table_test.nim` — 100,000-row table: page-load latency, RSS stays
-  bounded, and the UI page/window realizes only visible rows.
-- `tests/polish_ui_test.nim` — context menus and dismissal, SQL gutter scroll
-  sync, history popup, tab shortcuts, current-statement execution and Edit-menu
-  undo/redo/cut/copy/paste/select-all commands.
-- `tests/window_lifecycle_test.nim` — window-close guard for uncommitted
-  changes (Save/Revert/Cancel prompt) and rebuilding the UI after a display
-  scale change while preserving database/SQL state.
-- `tests/menu_hover_test.nim` — top-level menubar hover state clears when
-  switching or leaving menus.
-- `tests/render_test.nim` — headless render at 1200×800, including edge-to-edge
-  workspace tab pages and splitter gripper idle/hover/down state checks.
-- `tests/render_hidpi_test.nim` — 2× render at 2400×1600 and 1800×1200.
+`nimble test` builds and runs the headless suite in `tests/` against a real
+SQLite database, covering the driver, SQL parsing/highlighting, script
+execution, CSV/SQL import/export, UI flows, large-table paging, window
+lifecycle and rendering. Each test prints its own assertions as it runs.
 
 Native screenshots can be produced without screen-recording permission:
 
