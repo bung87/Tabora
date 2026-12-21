@@ -34,9 +34,8 @@ proc addResourceRoots() =
       "Tabora resources were not found. Expected ./resources next to the executable, " &
       "Contents/Resources in a macOS app bundle, or at " & devResources & ".")
 
-# Register Tabora's resource roots before NimUI initialises the toolkit: app.init
-# loads the built-in themes/module data from the asset roots (NimUI is a library
-# package and no longer ships its assets).
+# Register Tabora's resource roots before NimUI initialises the toolkit so
+# Tabora's own fonts and icons are found next to NimUI's embedded theme assets.
 addResourceRoots()
 
 let app = newAppImpl()

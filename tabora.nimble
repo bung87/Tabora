@@ -8,7 +8,7 @@ srcDir        = "src"
 bin           = @["tabora"]
 
 requires "nim >= 2.2.0"
-requires "https://github.com/bung87/nimui#f852ea8e2c5fb910b3da7b2e5f05c87c9accabd3"
+requires "https://github.com/ghazalialshafi/nimui#ad0db463147cd1203b095d3f7a2b9707fed43d17"
 
 task macos, "Build a self-contained macOS app bundle":
   exec "nimpacker build --target macos --release --icon=resources/icons/128/sqlite.png"

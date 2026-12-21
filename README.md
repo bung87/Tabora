@@ -55,13 +55,12 @@ package. NimUI is consumed as an installed Nimble package (`src/nimui.nim`
 umbrella + `src/nimui/…`); Tabora uses the unified `import nimui` API where the
 umbrella covers the components it needs (the rest use `import nimui/<module>`).
 
-NimUI is a library and does not ship or embed its theme assets; Tabora copies the
-HaxeUI theme assets it needs into `resources/` (module XML, English locale,
-default/shared/atlas styles and the Roboto fallback font) and registers its
-resource root before NimUI initialises the toolkit, so the same files are used in
-development and inside the application bundle. The NimUI pin in `tabora.nimble` is
-currently a fork commit (upstream `c0a20d3` + strict dependency pins + optional
-theme assets for library consumers).
+NimUI is consumed directly from the upstream repository at the commit pinned in
+`tabora.nimble` (upstream NimUI ships its HaxeUI theme assets inside the Nimble
+package and embeds them at compile time). Tabora keeps only its own resources
+(icons, Source Sans 3 fonts, third-party licenses) under `resources/` and
+registers that resource root before NimUI initialises the toolkit, so the same
+files are used in development and inside the application bundle.
 
 NimPacker builds a self-contained macOS application bundle with resources, app
 icon and `libSDL3.dylib` inside `Contents/`, ad-hoc signed by
@@ -254,8 +253,8 @@ Rules kept by the code:
   `name@2x.png` next to logical icons.
 - Source Sans 3 Regular + Bold — SIL OFL 1.1; see `resources/fonts/`.
 - HaxeUI/NimUI theme assets (CSS, images, English locale strings, Roboto
-  font) — HaxeUI MIT, Roboto SIL OFL 1.1; see `resources/licenses/HAXEUI-MIT.txt`
-  and `resources/styles/default/Roboto-OFL.txt`.
+  font) embedded by NimUI — HaxeUI MIT, Roboto SIL OFL 1.1; see
+  `resources/licenses/HAXEUI-MIT.txt` and `resources/licenses/Roboto-OFL.txt`.
 - NimUI (MIT), Pixie stack (MIT), SDL3 (zlib), SQLite (public domain).
 
 ## License

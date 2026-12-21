@@ -181,6 +181,10 @@ using the supported client.
       renderer and native multi-window capable backend. All six lifecycle fixes previously carried
       in `patches/` are merged upstream, so the patch directory was removed; `README.md` and
       `PLAN.md` document the new pin.
+- [x] Use upstream `ghazalialshafi/nimui` directly at pinned commit `ad0db46` (PR #9 merged:
+      `srcDir = "src"` plus assets under `src/assets`, so Nimble installs them and NimUI embeds
+      them at compile time); dropped the fork pin and the duplicated theme assets under
+      `resources/`.
 - [x] Keyboard shortcut audit (open/new/save/revert/refresh/tab switching/SQL execute).
       Ctrl+O/N/S/R/W/Q, F5, Ctrl+1/2/3 and SQL Ctrl+Enter match the menu/tooltip labels and are
       covered by `tests/polish_ui_test.nim` (selection or statement at caret in SQL editor).

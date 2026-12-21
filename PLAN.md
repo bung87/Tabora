@@ -1,12 +1,12 @@
 # Tabora — Implementation Plan
 
 Status: **Phase 1 verified; SQLite MVP and Milestone 5 polish implemented.**
-Updated to the NimUI revision pinned in `tabora.nimble` (a fork commit from upstream `c0a20d3`:
+Updated to the upstream NimUI revision pinned in `tabora.nimble` (`ad0db46`, PR #9 merged:
 proper `nimui` package layout with unified `import nimui`, upstream HiDPI, styled text spans,
 bold fonts, text edit commands, close/scale hooks, dirty-rectangle rendering, native multi-window
-support and merged lifecycle fixes, plus strict Nimble dependency pins and an optional-assets
-change so the library installs and compiles without bundling repo assets; Tabora copies the
-theme assets it needs under `resources/`). libSQL, DuckDB and Turso are planned but **not
+support and merged lifecycle fixes, strict Nimble dependency pins, and theme assets moved under
+`src/assets` so Nimble installs them and NimUI embeds them at compile time; Tabora no longer
+copies theme assets into `resources/`). libSQL, DuckDB and Turso are planned but **not
 implemented or claimed** yet. See `ROADMAP.md` for the database expansion order.
 
 Tabora is a native desktop database browser/editor built with **NimUI** (Nim port of HaxeUI).
@@ -36,13 +36,11 @@ Build notes:
   `nimble install --depsOnly` installs NimUI and its dependencies, and
   application code uses `import nimui` where the umbrella covers the components
   and `import nimui/<module>` for the rest.
-- NimUI does not ship or embed theme assets in installed packages. Tabora copies
-  the subset it needs (module XML, `kha_module.xml`, English locale, default/shared/
-  atlas styles, Roboto fallback font) into `resources/haxeui-core/` and
-  `resources/styles/`, registers its resource root before `app.init`, and is then
-  served by NimUI's disk asset lookup (`assetsDirOnDisk`, `<exe dir>/assets`,
-  `addAssetRoot` roots). The same assets are copied into the macOS bundle by
-  `nimpacker/post_build.nims`.
+- Upstream NimUI ships its theme assets under `src/assets`, Nimble installs them as
+  `<package>/assets`, and NimUI embeds them at compile time. Tabora relies on those
+  embedded assets and keeps only its own files (icons, Source Sans 3, licenses) in
+  `resources/`, registering its resource root before `app.init`; `nimpacker/post_build.nims`
+  copies `resources/` into the macOS bundle.
 - NimUI's `nimui.nimble` pins the full Pixie stack (pixie 6.1.0, vmath 3.0.0,
   chroma 1.0.0, bumpy 1.1.3, flatty 0.4.0, zippy 0.10.20, nimsimd 1.3.2,
   crunchy 0.1.11) with exact versions, replacing the old setup script and
@@ -118,16 +116,16 @@ by choice (full-value transaction editing), rather than inline cell editors/row 
 
 ### 1.4 Dependencies and licenses
 
-- NimUI: MIT; port of HaxeUI (MIT). Tabora consumes a pinned fork commit via
-  `tabora.nimble`: upstream `c0a20d3` plus NimUI's strict Nimble dependency pins
-  and a library-consumer change that makes theme assets optional/disk-loaded
-  instead of compile-time embedded.
+- NimUI: MIT; port of HaxeUI (MIT). Tabora consumes the upstream
+  `ghazalialshafi/nimui` repository at the commit pinned in `tabora.nimble`:
+  `c0a20d3` plus NimUI's strict Nimble dependency pins and the PR #9 Nimble
+  install fix (`ad0db46`).
   HiDPI, text-colors/syntax highlighting, tooltip disposal and the lifecycle fixes
   (focus disposal, message-box close bridge, menu-bar hover, deferred-dialog guards,
   text-field click routing, splitter gripper hover) are all upstream.
-- HaxeUI theme assets copied into `resources/` (stylesheets, images, locale
-  strings) and the Roboto fallback font: HaxeUI MIT / Roboto SIL OFL 1.1; see
-  `resources/licenses/HAXEUI-MIT.txt` and `resources/styles/default/Roboto-OFL.txt`.
+- HaxeUI theme assets (stylesheets, images, locale strings) and the Roboto fallback
+  font shipped with NimUI and embedded into the binary: HaxeUI MIT / Roboto SIL OFL
+  1.1; see `resources/licenses/HAXEUI-MIT.txt` and `resources/licenses/Roboto-OFL.txt`.
 - Pixie stack: MIT (exact versions pinned in `nimui.nimble`, installed by Nimble).
 - SDL3: zlib. Linked dynamically as a system dependency in development builds; the macOS
   `.app` bundle script copies `libSDL3.dylib` and its license into the bundle.
@@ -194,7 +192,7 @@ src/
     grid.nim                    QueryResult → TableView data mapping
     dialogs.nim                 edit/create/error dialogs
     variant_helpers.nim         DbValue ↔ NimUI variant conversion helpers
-resources/                      icons (logical + @2x), Source Sans 3, HaxeUI theme assets, licenses
+resources/                      icons (logical + @2x), Source Sans 3, licenses
 tests/
   db_test.nim                   real SQLite integration tests
   recent_test.nim               recent databases + SQL history persistence

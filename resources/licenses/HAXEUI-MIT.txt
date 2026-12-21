@@ -1,8 +1,8 @@
 HaxeUI (haxeui-core) — MIT
 
-The theme stylesheets, images and locale strings under resources/haxeui-core/
-and resources/styles/ come from HaxeUI via NimUI (https://github.com/ghazalialshafi/nimui),
-a port of HaxeUI (https://github.com/haxeui) to Nim.
+The theme stylesheets, images and locale strings embedded into Tabora come from
+NimUI (https://github.com/ghazalialshafi/nimui), a port of HaxeUI
+(https://github.com/haxeui) to Nim, which ships them under its src/assets.
 
 Copyright (c) 2020 Ian Harrigan.
 
