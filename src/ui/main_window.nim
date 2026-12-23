@@ -56,6 +56,10 @@ type
     onOpenDatabase*: proc()
     onOpenReadOnlyDatabase*: proc()
     onNewDatabase*: proc()
+    onOpenLibSqlDatabase*: proc()
+    onOpenTursoDatabase*: proc()
+    onOpenDuckDbDatabase*: proc()
+    onNewDuckDbDatabase*: proc()
     onOpenRecent*: proc(path: string)
     onClearRecent*: proc()
     onCloseDatabase*: proc()
@@ -196,6 +200,10 @@ const MainLayout = """
       <menuitem id="miOpen" text="Open Database..." icon="icons/16/document-open.png" shortcutText="Ctrl+O"/>
       <menuitem id="miOpenReadOnly" text="Open Database Read-Only..." icon="icons/16/document-open.png"/>
       <menuitem id="miNew" text="New Database..." icon="icons/16/document-new.png" shortcutText="Ctrl+N"/>
+      <menuitem id="miOpenLibSql" text="Open as libSQL Database..." icon="icons/16/document-open.png"/>
+      <menuitem id="miOpenTurso" text="Open Turso Remote Database..." icon="icons/16/document-open.png"/>
+      <menuitem id="miOpenDuckDb" text="Open DuckDB Database..." icon="icons/16/document-open.png"/>
+      <menuitem id="miNewDuckDb" text="New DuckDB Database..." icon="icons/16/document-new.png"/>
       <menu id="recentMenu" text="Recent Databases" icon="icons/16/document-open-recent.png"/>
       <menuseparator/>
       <menuitem id="miImportCsv" text="Import CSV..." icon="icons/16/document-open.png"/>
@@ -393,7 +401,7 @@ proc setSidebar*(w: MainWindow, model: SidebarModel)
 proc highlightSelectedCell*(w: MainWindow)
 proc setSelectedCell*(w: MainWindow, row, col: int, value: string, isNull, editable: bool)
 proc showStructureEmpty*(w: MainWindow, title = "No database open",
-                         body = "Use File > Open Database or the toolbar to open a SQLite file.")
+                         body = "Use File > Open Database or the toolbar to open a SQLite, libSQL or DuckDB file.")
 proc showBrowseEmpty*(w: MainWindow, title, body: string)
 proc showSqlEmpty*(w: MainWindow, title = "No results yet",
                    body = "Run a statement with Ctrl+Enter. SELECT results appear here.")
@@ -774,6 +782,10 @@ proc newMainWindow*(actions: WindowActions): MainWindow =
   w.onClick("miOpen", proc() = actions.onOpenDatabase())
   w.onClick("miOpenReadOnly", proc() = actions.onOpenReadOnlyDatabase())
   w.onClick("miNew", proc() = actions.onNewDatabase())
+  w.onClick("miOpenLibSql", proc() = actions.onOpenLibSqlDatabase())
+  w.onClick("miOpenTurso", proc() = actions.onOpenTursoDatabase())
+  w.onClick("miOpenDuckDb", proc() = actions.onOpenDuckDbDatabase())
+  w.onClick("miNewDuckDb", proc() = actions.onNewDuckDbDatabase())
   w.onClick("miCloseDb", proc() = actions.onCloseDatabase())
   w.onClick("miSave", proc() = actions.onSaveChanges())
   w.onClick("miRevert", proc() = actions.onRevertChanges())
@@ -1484,17 +1496,20 @@ proc setStatus*(w: MainWindow, dbName, fullPath, connection, tableName,
   w.statusModified.text = modified
 
 proc setDatabaseActions*(w: MainWindow, open, modified, editable: bool,
-                         hasTable = true) =
+                         hasTable = true, canCompact = true,
+                         canIntegrityCheck = true, canAlterColumns = true,
+                         canCreateTrigger = true, canCreateIndex = true,
+                         canImportSql = true) =
   w.setDisabled("miCloseDb", not open)
   w.setDisabled("miRefresh", not open)
-  w.setDisabled("miCompact", not open)
-  w.setDisabled("miIntegrity", not open)
-  w.setDisabled("miCreateTrigger", not open or not editable)
-  w.setDisabled("miAddColumn", not open or not editable)
-  w.setDisabled("miRenameColumn", not open or not editable)
-  w.setDisabled("miDropColumn", not open or not editable)
+  w.setDisabled("miCompact", not open or not canCompact)
+  w.setDisabled("miIntegrity", not open or not canIntegrityCheck)
+  w.setDisabled("miCreateTrigger", not open or not editable or not canCreateTrigger)
+  w.setDisabled("miAddColumn", not open or not editable or not canAlterColumns)
+  w.setDisabled("miRenameColumn", not open or not editable or not canAlterColumns)
+  w.setDisabled("miDropColumn", not open or not editable or not canAlterColumns)
   w.setDisabled("miImportCsv", not open or not editable)
-  w.setDisabled("miImportSql", not open or not editable)
+  w.setDisabled("miImportSql", not open or not editable or not canImportSql)
   w.setDisabled("miExportCsv", not open or not hasTable)
   w.setDisabled("miExportSql", not open)
   w.setDisabled("tbSave", not modified)
@@ -1503,7 +1518,7 @@ proc setDatabaseActions*(w: MainWindow, open, modified, editable: bool,
   w.setDisabled("miRevert", not modified)
   w.setDisabled("tbRefresh", not open)
   w.setDisabled("tbCreateTable", not open or not editable)
-  w.setDisabled("tbCreateIndex", not open or not editable)
+  w.setDisabled("tbCreateIndex", not open or not editable or not canCreateIndex)
   w.setDisabled("structureRefresh", not open)
   w.setDisabled("sqlExecute", not open)
   w.setDisabled("sqlExecuteAll", not open)

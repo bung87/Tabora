@@ -32,6 +32,20 @@ when defined(macosx):
   if fileExists(sdlLibDir / "libSDL3.0.dylib"):
     cpFile(sdlLibDir / "libSDL3.0.dylib", frameworks / "libSDL3.0.dylib")
 
+  # Bundle optional native driver libraries when present in build/vendor.
+  let libsqlDir = if getEnv("TABORA_LIBSQL_LIB").len > 0:
+                    getEnv("TABORA_LIBSQL_LIB")
+                  else: "build/vendor/libsql"
+  let duckdbDir = if getEnv("TABORA_DUCKDB_LIB").len > 0:
+                    getEnv("TABORA_DUCKDB_LIB")
+                  else: "build/vendor/duckdb"
+  for pair in [("liblibsql.dylib", libsqlDir), ("libduckdb.dylib", duckdbDir)]:
+    let src = pair[1] / pair[0]
+    if fileExists(src):
+      cpFile(src, frameworks / pair[0])
+    else:
+      echo "Warning: ", src, " not bundled; the corresponding driver will not load"
+
   let sdlCellar = "/opt/homebrew/Cellar/sdl3"
   if dirExists(sdlCellar):
     for kind, path in walkDir(sdlCellar):

@@ -48,11 +48,12 @@ proc countRows*(db: DatabaseDriver, table: TableInfo, filter: string,
   if res.rows.len == 0: return 0
   res.rows[0][0].intVal
 
-proc orderExpression(table: TableInfo, sortColumn: string, sortDesc: bool): string =
+proc orderExpression(table: TableInfo, kind: DriverKind, sortColumn: string,
+                     sortDesc: bool): string =
   if sortColumn.len > 0 and hasColumn(table, sortColumn):
     result = quoteIdent(sortColumn) & (if sortDesc: " DESC" else: " ASC")
     return
-  let key = keyExpression(table)
+  let key = keyExpressionFor(table, kind)
   if key.len > 0: return key
   if table.columns.len > 0: return quoteIdent(table.columns[0].name)
   ""
@@ -63,15 +64,15 @@ proc fetchPage*(db: DatabaseDriver, table: TableInfo, page, pageSize: int,
   result.tableName = table.name
   result.page = page
   result.pageSize = pageSize
-  result.keyExpr = keyExpression(table)
-  result.readOnly = not hasEditableKey(table)
+  result.keyExpr = keyExpressionFor(table, db.kind)
+  result.readOnly = not hasEditableKey(table, db.kind)
 
   let (whereSql, filterParams) = filterClause(table, filter, filterColumn)
   let key = if result.keyExpr.len > 0: result.keyExpr else: "NULL"
   const keyAlias = "__tabora_key"
   var sql = "SELECT " & key & " AS " & quoteIdent(keyAlias) & ", * FROM " &
             quoteIdent(table.name) & whereSql
-  let order = orderExpression(table, sortColumn, sortDesc)
+  let order = orderExpression(table, db.kind, sortColumn, sortDesc)
   if order.len > 0: sql.add " ORDER BY " & order
   sql.add " LIMIT ? OFFSET ?"
 
@@ -116,7 +117,7 @@ proc updateRow*(db: DatabaseDriver, table: TableInfo, rowKey: DbValue,
                 columnName: string, value: DbValue): SqlResult =
   if table.isView:
     raise newDbError("Views cannot be edited through the data grid: " & table.name)
-  let key = keyExpression(table)
+  let key = keyExpressionFor(table, db.kind)
   if key.len == 0:
     raise newDbError("Table has no editable row key: " & table.name)
   var known = false
@@ -131,7 +132,7 @@ proc updateRow*(db: DatabaseDriver, table: TableInfo, rowKey: DbValue,
 proc deleteRow*(db: DatabaseDriver, table: TableInfo, rowKey: DbValue): SqlResult =
   if table.isView:
     raise newDbError("Views cannot be edited through the data grid: " & table.name)
-  let key = keyExpression(table)
+  let key = keyExpressionFor(table, db.kind)
   if key.len == 0:
     raise newDbError("Table has no editable row key: " & table.name)
   let sql = "DELETE FROM " & quoteIdent(table.name) & " WHERE " & key & " = ?"

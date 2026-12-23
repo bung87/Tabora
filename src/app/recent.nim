@@ -47,6 +47,8 @@ type
 proc configDir(): string =
   joinPath(getConfigDir(), ConfigDirName)
 
+proc taboraConfigDir*(): string = configDir()
+
 proc recentPath(): string = joinPath(configDir(), RecentFileName)
 proc legacyRecentPath(): string = joinPath(configDir(), LegacyRecentFileName)
 proc sqlHistoryPath(): string = joinPath(configDir(), SqlHistoryFileName)

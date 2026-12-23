@@ -1,8 +1,8 @@
-## Application controller: owns the SQLite driver, performs actions requested
-## by the presentation layer, and updates the MainWindow through its public
-## view API. SQLite details stay below this module; widgets never see them.
+## Application controller: owns the active database driver, performs actions
+## requested by the presentation layer, and updates the MainWindow through its
+## public view API. Driver details stay below this module; widgets never see them.
 
-import std/[os, strutils, unicode, times, atomics, typedthreads]
+import std/[os, strutils, unicode, times, atomics, typedthreads, options]
 import nimui/core/screen
 import nimui/call_later
 import nimui/backend/file_dialog_hooks
@@ -10,13 +10,13 @@ import nimui/backend/text_input_hooks
 import ../ui/main_window
 import ../ui/grid
 import ../ui/dialogs
-import ../database/[driver, types, records, identifiers]
-import ../database/sqlite/driver
+import ../database/[driver, types, records, identifiers, factory]
 import ../database/csv
 import ../database/dump
 import ./state
 import ./recent
 import ./sql_text
+import ./turso_credentials
 
 const
   AppVersion = "0.1.0"
@@ -44,6 +44,16 @@ proc leadingKeyword(sql: string): string
 proc formatMs(ms: float): string =
   let rounded = float(int(ms * 10.0 + 0.5)) / 10.0
   $rounded & " ms"
+
+proc databaseDisplayName(path: string, kind: DriverKind): string =
+  ## File databases show their base name; Turso URLs show host/path without scheme.
+  if kind == dkTurso:
+    var rest = path.strip()
+    let schemeEnd = rest.find("://")
+    if schemeEnd >= 0: rest = rest[schemeEnd + 3 .. ^1]
+    if rest.len > 0: return rest
+    return path
+  extractFilename(path)
 
 proc columnWidth(col: ColumnInfo): float =
   let t = col.declaredType.toUpperAscii()
@@ -126,7 +136,7 @@ proc structureColumnCount(schema: Schema): int =
   for v in schema.views: result += v.columns.len + v.hiddenColumns.len
 
 proc buildSidebarModel(app: TaboraApp): SidebarModel =
-  result.databaseLabel = extractFilename(app.state.dbPath)
+  result.databaseLabel = databaseDisplayName(app.state.dbPath, app.state.driver.kind)
   for t in app.state.schema.tables:
     result.tables.add SidebarNode(kind: "table", name: t.name, tableName: t.name,
                                   icon: "icons/16/view-form-table.png")
@@ -158,7 +168,7 @@ proc updateStatus(app: TaboraApp) =
   var modified = "No pending changes"
 
   if open:
-    dbName = extractFilename(app.state.dbPath)
+    dbName = databaseDisplayName(app.state.dbPath, app.state.driver.kind)
     fullPath = app.state.dbPath
     connection = "Connected · " & app.state.driver.version()
     if app.state.driver.readOnly:
@@ -167,7 +177,7 @@ proc updateStatus(app: TaboraApp) =
       var label = app.state.currentTable
       let info = app.state.tableInfo()
       if info.isView: label.add " (view)"
-      elif not info.hasEditableKey(): label.add " (read-only)"
+      elif not info.hasEditableKey(app.state.driver.kind): label.add " (read-only)"
       tableName = label
       if app.state.browse.tableName == app.state.currentTable:
         records = $app.state.browse.total & (if app.state.browse.total == 1: " row" else: " rows")
@@ -180,8 +190,12 @@ proc updateStatus(app: TaboraApp) =
   app.window.setStatus(dbName, fullPath, connection, tableName, records, modified)
   let hasTable = open and app.state.currentTable.len > 0 and
                  app.state.tableInfo().name.len > 0
+  let caps = if open: app.state.driver.capabilities else: DriverCapabilities()
   app.window.setDatabaseActions(open, open and app.state.driver.inTransaction(),
-                                open and not app.state.driver.readOnly, hasTable)
+                                open and not app.state.driver.readOnly, hasTable,
+                                caps.supportsVacuum, caps.supportsIntegrityCheck,
+                                caps.supportsAlterColumn, caps.supportsTriggers,
+                                caps.supportsCreateIndex)
 
 proc resetUi(app: TaboraApp) =
   app.state.schema = Schema()
@@ -198,7 +212,7 @@ proc resetUi(app: TaboraApp) =
   app.loadingMore = false
   app.window.setSidebar(SidebarModel(databaseLabel: "Database"))
   app.window.showStructureEmpty("No database open",
-    "Use File > Open Database or the toolbar to open a SQLite file.")
+    "Use File > Open Database for SQLite, libSQL or DuckDB files, or File > Open Turso Remote Database to connect to Turso.")
   app.window.setBrowseTables(@[], "")
   app.window.setBrowseQueryControls(@[], "", "", false)
   app.showNoTable()
@@ -298,8 +312,8 @@ proc loadWindow(app: TaboraApp, basePage, throughPage, currentPage: int,
     let total = countRows(app.state.driver, table, filter, filterColumn)
     let pages = totalPages(total, pageSize)
     var acc = BrowsePage(tableName: table.name, pageSize: pageSize, total: total,
-                         keyExpr: keyExpression(table),
-                         readOnly: not hasEditableKey(table))
+                         keyExpr: keyExpressionFor(table, app.state.driver.kind),
+                         readOnly: not hasEditableKey(table, app.state.driver.kind))
     if pages == 0:
       for col in table.columns: acc.columns.add col.name
       app.state.browse = acc
@@ -334,7 +348,8 @@ proc loadWindow(app: TaboraApp, basePage, throughPage, currentPage: int,
 
   app.window.setBrowseGrid(app.browseGridModel(table))
   app.window.setBrowseAvailability(true, not app.state.driver.readOnly and
-                                     not table.isView and table.hasEditableKey())
+                                     not table.isView and
+                                     table.hasEditableKey(app.state.driver.kind))
   app.updatePager()
   app.window.setBrowseFilter(app.state.browseFilter)
   var columnNames: seq[string]
@@ -421,18 +436,23 @@ proc performWrite(app: TaboraApp, action: proc(), onSuccess: proc()) =
   let startedHere = not driver.inTransaction()
   try:
     if startedHere: driver.beginTransaction()
-    discard driver.execute("SAVEPOINT tabora_write")
-    try:
-      action()
-      discard driver.execute("RELEASE tabora_write")
-    except DbError as e:
-      var message = e.msg
+    if driver.capabilities.supportsSavepoints:
+      discard driver.execute("SAVEPOINT tabora_write")
       try:
-        discard driver.execute("ROLLBACK TO tabora_write")
+        action()
         discard driver.execute("RELEASE tabora_write")
-      except DbError as rollbackError:
-        message.add "\nSavepoint rollback also failed: " & rollbackError.msg
-      raise newDbError(message, e.code, e.sql)
+      except DbError as e:
+        var message = e.msg
+        try:
+          discard driver.execute("ROLLBACK TO tabora_write")
+          discard driver.execute("RELEASE tabora_write")
+        except DbError as rollbackError:
+          message.add "\nSavepoint rollback also failed: " & rollbackError.msg
+        raise newDbError(message, e.code, e.sql)
+    else:
+      # Drivers without savepoints (e.g. DuckDB) still rely on the enclosing
+      # transaction started above; an error rolls it back below.
+      action()
   except DbError as e:
     var message = e.msg
     if startedHere and driver.inTransaction():
@@ -458,7 +478,7 @@ proc gotoLastPage(app: TaboraApp) =
     app.window.showError(e.msg, "Browse Data")
 
 proc doOpen(app: TaboraApp, path: string, options: OpenOptions) =
-  let candidate = newSqliteDriver()
+  let candidate = newDriver(options.kind)
   try:
     candidate.openWithOptions(path, options)
     let newSchema = candidate.readSchema()
@@ -496,7 +516,7 @@ proc doOpen(app: TaboraApp, path: string, options: OpenOptions) =
     app.window.switchToStructure()
 
     app.state.settings.error = ""
-    if not options.uri:
+    if not options.uri and options.kind != dkTurso:
       app.state.settings.rememberDatabase(path)
       app.window.setRecentDatabases(app.state.settings.recentPaths)
 
@@ -539,8 +559,11 @@ proc resolvePendingChanges(app: TaboraApp, message: string, next: proc()) =
 proc openDatabase*(app: TaboraApp, path: string, createNew = false,
                    readOnly = false, uri = false,
                    busyTimeoutMs = DefaultBusyTimeoutMs,
-                   queryTimeoutMs = DefaultQueryTimeoutMs) =
-  let options = OpenOptions(createNew: createNew, readOnly: readOnly, uri: uri,
+                   queryTimeoutMs = DefaultQueryTimeoutMs,
+                   kind: DriverKind = dkSQLite, detectKind = true) =
+  let options = OpenOptions(kind: if detectKind: detectDriverKind(path)
+                                 else: kind,
+                            createNew: createNew, readOnly: readOnly, uri: uri,
                             busyTimeoutMs: busyTimeoutMs,
                             queryTimeoutMs: queryTimeoutMs)
   app.resolvePendingChanges(
@@ -586,33 +609,121 @@ proc requestWindowClose*(app: TaboraApp): bool =
   true
 
 proc openConfiguredDatabase(app: TaboraApp, path: string, createNew = false,
-                            forceReadOnly = false) =
+                            forceReadOnly = false,
+                            kind: DriverKind = dkSQLite, detectKind = true) =
   let readOnly = (not createNew) and
                  (forceReadOnly or app.state.settings.openReadOnly)
   app.openDatabase(path, createNew, readOnly = readOnly,
                    busyTimeoutMs = app.state.settings.busyTimeoutMs,
-                   queryTimeoutMs = app.state.settings.queryTimeoutMs)
+                   queryTimeoutMs = app.state.settings.queryTimeoutMs,
+                   kind = kind, detectKind = detectKind)
 
 proc chooseOpen(app: TaboraApp) =
-  requestFileDialog(fdOpenFile, "Open SQLite Database",
-    @[("SQLite databases", "db;sqlite;sqlite3"), ("All files", "*")], "", false,
+  requestFileDialog(fdOpenFile, "Open Database",
+    @[("Supported databases", "db;sqlite;sqlite3;libsql;duckdb;ddb"),
+      ("SQLite databases", "db;sqlite;sqlite3"),
+      ("libSQL databases", "db;libsql"),
+      ("DuckDB databases", "duckdb;ddb"),
+      ("All files", "*")], "", false,
     proc(paths: seq[string], cancelled: bool) =
       if not cancelled and paths.len > 0:
-        app.openConfiguredDatabase(paths[0], false))
+        app.openConfiguredDatabase(paths[0], false, detectKind = true))
 
 proc chooseOpenReadOnly(app: TaboraApp) =
-  requestFileDialog(fdOpenFile, "Open SQLite Database (Read-Only)",
-    @[("SQLite databases", "db;sqlite;sqlite3"), ("All files", "*")], "", false,
+  requestFileDialog(fdOpenFile, "Open Database (Read-Only)",
+    @[("Supported databases", "db;sqlite;sqlite3;libsql;duckdb;ddb"),
+      ("All files", "*")], "", false,
     proc(paths: seq[string], cancelled: bool) =
       if not cancelled and paths.len > 0:
-        app.openConfiguredDatabase(paths[0], false, forceReadOnly = true))
+        app.openConfiguredDatabase(paths[0], false, forceReadOnly = true,
+                                   detectKind = true))
 
 proc chooseNew(app: TaboraApp) =
-  requestFileDialog(fdSaveFile, "New SQLite Database",
-    @[("SQLite databases", "db;sqlite;sqlite3"), ("All files", "*")], "", false,
+  requestFileDialog(fdSaveFile, "New SQLite or libSQL Database",
+    @[("Database files", "db;sqlite;sqlite3;libsql"), ("All files", "*")], "", false,
     proc(paths: seq[string], cancelled: bool) =
       if not cancelled and paths.len > 0:
-        app.openConfiguredDatabase(paths[0], true))
+        app.openConfiguredDatabase(paths[0], true, detectKind = true))
+
+proc chooseOpenAs(app: TaboraApp, kind: DriverKind) =
+  let label = $kind
+  requestFileDialog(fdOpenFile, "Open " & label & " Database",
+    fileFiltersFor(kind), "", false,
+    proc(paths: seq[string], cancelled: bool) =
+      if not cancelled and paths.len > 0:
+        app.openConfiguredDatabase(paths[0], false, kind = kind,
+                                   detectKind = false))
+
+proc chooseNewAs(app: TaboraApp, kind: DriverKind) =
+  let label = $kind
+  requestFileDialog(fdSaveFile, "New " & label & " Database",
+    fileFiltersFor(kind), "", false,
+    proc(paths: seq[string], cancelled: bool) =
+      if not cancelled and paths.len > 0:
+        app.openConfiguredDatabase(paths[0], true, kind = kind,
+                                   detectKind = false))
+
+proc openTursoDatabase*(app: TaboraApp, url, token: string,
+                        rememberToken = false) =
+  ## Connect to a remote Turso/libSQL database. The token is kept in memory on
+  ## the driver (never in state or UI), redacted from driver errors, and only
+  ## persisted when the caller asks to remember it.
+  let options = OpenOptions(kind: dkTurso, authToken: token,
+                            busyTimeoutMs: app.state.settings.busyTimeoutMs,
+                            queryTimeoutMs: app.state.settings.queryTimeoutMs)
+  app.resolvePendingChanges(
+    "The current database has uncommitted changes. Save them before opening another database?",
+    proc() =
+      app.doOpen(url, options)
+      if app.state.isOpen() and app.state.driver.kind == dkTurso:
+        var store = loadTursoCredentials()
+        if rememberToken:
+          if not store.saveTursoCredential(url, token):
+            app.window.showInfo("Connected, but the credential could not be saved: " &
+              store.error, "Turso Credentials")
+        elif store.findTursoCredential(url).isSome:
+          if not store.removeTursoCredential(url):
+            app.window.showInfo("Connected, but the stored credential could not be removed: " &
+              store.error, "Turso Credentials"))
+
+proc chooseOpenTurso(app: TaboraApp) =
+  let store = loadTursoCredentials()
+  var url = ""
+  var token = ""
+  var remember = false
+  if store.credentials.len > 0:
+    url = store.credentials[0].url
+    token = store.credentials[0].authToken
+    remember = true
+  discard showFormDialog("Open Turso Remote Database",
+    "Connect to a remote libSQL/Turso database. The auth token is sent only to the remote database; it is never logged, and when remembered it is stored with owner-only permissions in the Tabora configuration folder.",
+    @[
+      FormField(label: "Database URL", value: url,
+                placeholder: "libsql://your-database.turso.io"),
+      FormField(label: "Auth token", value: token, password: true,
+                placeholder: "Turso database token",
+                hint: "Hidden in the dialog and redacted from error messages"),
+      FormField(label: "Remember token", value: (if remember: "yes" else: "no"),
+                hint: "yes saves it to turso_credentials.json (owner-only); no removes any saved token for this URL")
+    ],
+    proc(values: seq[string]) =
+      let newUrl = if values.len > 0: values[0].strip() else: ""
+      let newToken = if values.len > 1: values[1].strip() else: ""
+      let rememberText = if values.len > 2: values[2].strip().toLowerAscii() else: "no"
+      if newUrl.len == 0:
+        app.window.showError("A database URL is required.", "Open Turso Database")
+        return
+      if not isSupportedTursoUrl(newUrl):
+        app.window.showError("Unsupported Turso URL. Use libsql://, https://, http://, ws:// or wss://.",
+                             "Open Turso Database")
+        return
+      if newToken.len == 0:
+        app.window.showError("An auth token is required.", "Open Turso Database")
+        return
+      if rememberText notin ["yes", "no", "true", "false", "1", "0"]:
+        app.window.showError("Remember token must be yes or no.", "Open Turso Database")
+        return
+      app.openTursoDatabase(newUrl, newToken, rememberText in ["yes", "true", "1"]))
 
 proc browseTableChanged(app: TaboraApp) =
   let name = app.window.selectedBrowseTable()
@@ -682,7 +793,7 @@ proc browseNext*(app: TaboraApp) =
 
 proc addRow(app: TaboraApp) =
   let table = app.state.tableInfo()
-  if table.name.len == 0 or table.isView or not table.hasEditableKey():
+  if table.name.len == 0 or table.isView or not table.hasEditableKey(app.state.driver.kind):
     app.window.showError("This table cannot be edited through the data grid.", "Insert Row")
     return
   var fields: seq[FormField]
@@ -697,7 +808,7 @@ proc addRow(app: TaboraApp) =
     if col.defaultValue.len > 0: label.add "  ·  default " & col.defaultValue
     var hint = "Leave empty to store NULL."
     if col.primaryKeyOrder > 0 and "INT" in t:
-      hint = "Leave empty to let SQLite assign the key."
+      hint = "Leave empty to let the database assign the key."
     elif col.defaultValue.len > 0:
       hint = "Leave empty to use the declared default."
     elif col.notNull:
@@ -723,7 +834,7 @@ proc addRow(app: TaboraApp) =
               raise newException(ValueError, "Column '" & col.name & "' is NOT NULL and has no default")
             row.add((col.name, dbNullValue()))
           else:
-            row.add((col.name, parseDbValue(col, text, false)))
+            row.add((col.name, parseDbValue(col, text, false, app.state.driver.kind)))
       except ValueError as e:
         app.window.showError(e.msg, "Insert Row")
         return
@@ -732,12 +843,12 @@ proc addRow(app: TaboraApp) =
 
 proc editCellAt(app: TaboraApp, rowIndex, colIndex: int) =
   let table = app.state.tableInfo()
-  if table.name.len == 0 or table.isView or not table.hasEditableKey(): return
+  if table.name.len == 0 or table.isView or not table.hasEditableKey(app.state.driver.kind): return
   if rowIndex < 0 or rowIndex >= app.state.browse.rows.len: return
   if colIndex < 0 or colIndex >= table.columns.len: return
   let colInfo = table.columns[colIndex]
   if colInfo.generated:
-    app.window.showError("Generated columns are computed by SQLite and cannot be edited.", "Edit Cell")
+    app.window.showError("Generated columns are computed by the database and cannot be edited.", "Edit Cell")
     return
   let current = app.state.browse.rows[rowIndex][colIndex]
   let declaredType = colInfo.declaredType.toUpperAscii()
@@ -765,7 +876,7 @@ proc editCellAt(app: TaboraApp, rowIndex, colIndex: int) =
         return
       let value =
         try:
-          parseDbValue(colInfo, text, false)
+          parseDbValue(colInfo, text, false, app.state.driver.kind)
         except ValueError as e:
           app.window.showError(e.msg, "Edit Cell")
           return
@@ -779,7 +890,7 @@ proc browseCellSelected(app: TaboraApp, rowIndex, colIndex: int) =
   if rowIndex < 0 or rowIndex >= app.state.browse.rows.len: return
   if colIndex < 0 or colIndex >= table.columns.len: return
   let current = app.state.browse.rows[rowIndex][colIndex]
-  let editable = not table.isView and hasEditableKey(table) and
+  let editable = not table.isView and hasEditableKey(table, app.state.driver.kind) and
                  not table.columns[colIndex].generated and
                  current.kind != dbBlob and current.display().runeLen <= 80
   let value = if current.kind == dbNull: "" else: current.display()
@@ -789,7 +900,7 @@ proc browseCellApply(app: TaboraApp) =
   let (row, col) = app.window.selectedBrowseCell()
   if row < 0 or col < 0: return
   let table = app.state.tableInfo()
-  if table.name.len == 0 or table.isView or not table.hasEditableKey(): return
+  if table.name.len == 0 or table.isView or not table.hasEditableKey(app.state.driver.kind): return
   let colInfo = table.columns[col]
   if colInfo.generated: return
   let text = app.window.cellValueText()
@@ -802,7 +913,7 @@ proc browseCellApply(app: TaboraApp) =
       dbNullValue()
     else:
       try:
-        parseDbValue(colInfo, text, false)
+        parseDbValue(colInfo, text, false, app.state.driver.kind)
       except ValueError as e:
         app.window.showError(e.msg, "Edit Cell")
         return
@@ -822,7 +933,7 @@ proc browseCellSetNull(app: TaboraApp) =
   let (row, col) = app.window.selectedBrowseCell()
   if row < 0 or col < 0: return
   let table = app.state.tableInfo()
-  if table.name.len == 0 or table.isView or not table.hasEditableKey(): return
+  if table.name.len == 0 or table.isView or not table.hasEditableKey(app.state.driver.kind): return
   let colInfo = table.columns[col]
   if colInfo.generated: return
   if colInfo.notNull:
@@ -832,7 +943,7 @@ proc browseCellSetNull(app: TaboraApp) =
 
 proc deleteSelectedRow(app: TaboraApp) =
   let table = app.state.tableInfo()
-  if table.name.len == 0 or table.isView or not table.hasEditableKey(): return
+  if table.name.len == 0 or table.isView or not table.hasEditableKey(app.state.driver.kind): return
   let rowIndex = app.window.selectedBrowseRow()
   if rowIndex < 0 or rowIndex >= app.state.browse.rows.len:
     app.window.showInfo("Select a row in the data grid first.", "Delete Row")
@@ -1075,7 +1186,11 @@ proc launchSqlInteractive(app: TaboraApp, statements: seq[string],
   let self = state
   state.dialog = showProgressDialog(
     if scriptMode: "Execute SQL Script" else: "Execute SQL",
-    "The statement is still running. Cancel interrupts it with sqlite3_interrupt.",
+    (if app.state.driver.capabilities.supportsInterrupt:
+       "The statement is still running. Cancel interrupts it through the driver."
+     else:
+       "The statement is still running. Cancel requests interruption; " &
+       $app.state.driver.kind & " may finish the current statement."),
     proc() =
       if self.cancelled: return
       self.cancelled = true
@@ -2015,7 +2130,8 @@ proc importSqlText*(app: TaboraApp, sql: string): bool =
     return false
   var imported = false
   let importAction = proc() =
-    discard app.state.driver.execute("PRAGMA defer_foreign_keys = ON")
+    if app.state.driver.capabilities.supportsDeferForeignKeys:
+      discard app.state.driver.execute("PRAGMA defer_foreign_keys = ON")
     for stmt in statements:
       let kw = leadingKeyword(stmt)
       if kw in ["BEGIN", "COMMIT", "END", "ROLLBACK", "SAVEPOINT", "RELEASE"]:
@@ -2039,7 +2155,8 @@ proc beginImportTask(app: TaboraApp, startedHere: var bool): string =
     if not driver.inTransaction():
       driver.beginTransaction()
       startedHere = true
-    discard driver.execute("SAVEPOINT tabora_import")
+    if driver.capabilities.supportsSavepoints:
+      discard driver.execute("SAVEPOINT tabora_import")
     result = ""
   except DbError as e:
     result = e.msg
@@ -2053,13 +2170,18 @@ proc abortImportTask(app: TaboraApp, startedHere: bool, message: string): string
   result = message
   let driver = app.state.driver
   if driver.isOpen() and driver.inTransaction():
-    try:
-      discard driver.execute("ROLLBACK TO tabora_import")
-      discard driver.execute("RELEASE tabora_import")
-    except DbError as e:
-      if result.len > 0:
-        result.add "\nSavepoint rollback also failed: " & e.msg
-  if startedHere and driver.isOpen() and driver.inTransaction():
+    if driver.capabilities.supportsSavepoints:
+      try:
+        discard driver.execute("ROLLBACK TO tabora_import")
+        discard driver.execute("RELEASE tabora_import")
+      except DbError as e:
+        if result.len > 0:
+          result.add "\nSavepoint rollback also failed: " & e.msg
+    else:
+      # No savepoint support: the entire uncommitted transaction is rolled back.
+      discard
+  if driver.isOpen() and (startedHere or not driver.capabilities.supportsSavepoints) and
+     driver.inTransaction():
     try:
       driver.rollbackTransaction()
     except DbError as e:
@@ -2067,6 +2189,8 @@ proc abortImportTask(app: TaboraApp, startedHere: bool, message: string): string
         result.add "\nRollback also failed: " & e.msg
 
 proc releaseImportTask(app: TaboraApp, startedHere: bool): string =
+  if not app.state.driver.capabilities.supportsSavepoints:
+    return ""
   try:
     discard app.state.driver.execute("RELEASE tabora_import")
     result = ""
@@ -2325,13 +2449,14 @@ proc startSqlImportJob(app: TaboraApp, sql: string) =
   if beginError.len > 0:
     app.window.showError(beginError, "Import SQL")
     return
-  try:
-    discard app.state.driver.execute("PRAGMA defer_foreign_keys = ON")
-  except DbError as e:
-    let detail = abortImportTask(app, startedHere, e.msg)
-    app.window.showError(detail, "Import SQL")
-    app.updateStatus()
-    return
+  if app.state.driver.capabilities.supportsDeferForeignKeys:
+    try:
+      discard app.state.driver.execute("PRAGMA defer_foreign_keys = ON")
+    except DbError as e:
+      let detail = abortImportTask(app, startedHere, e.msg)
+      app.window.showError(detail, "Import SQL")
+      app.updateStatus()
+      return
   let job = SqlImportJob(app: app, statements: statements, startedHere: startedHere)
   let self = job
   job.dialog = showProgressDialog("Import SQL",
@@ -3148,14 +3273,15 @@ proc startSqlFileImportJob(app: TaboraApp, path: string) =
     file.close()
     app.window.showError(beginError, "Import SQL")
     return
-  try:
-    discard app.state.driver.execute("PRAGMA defer_foreign_keys = ON")
-  except DbError as e:
-    file.close()
-    let detail = abortImportTask(app, startedHere, e.msg)
-    app.window.showError(detail, "Import SQL")
-    app.updateStatus()
-    return
+  if app.state.driver.capabilities.supportsDeferForeignKeys:
+    try:
+      discard app.state.driver.execute("PRAGMA defer_foreign_keys = ON")
+    except DbError as e:
+      file.close()
+      let detail = abortImportTask(app, startedHere, e.msg)
+      app.window.showError(detail, "Import SQL")
+      app.updateStatus()
+      return
   let job = SqlFileImportJob(app: app, path: path, file: file, fileOpen: true,
                              fileSize: fileSize, firstChunk: true,
                              splitter: initSqlStreamSplitter(),
@@ -3245,7 +3371,9 @@ proc chooseExportCsv(app: TaboraApp) =
 
 proc chooseExportSql(app: TaboraApp) =
   if not app.state.isOpen(): return
-  let base = if app.state.dbPath.len > 0: extractFilename(app.state.dbPath) else: "database"
+  let base = if app.state.dbPath.len > 0:
+               databaseDisplayName(app.state.dbPath, app.state.driver.kind).replace("/", "_")
+             else: "database"
   requestFileDialog(fdSaveFile, "Export Database as SQL",
     @[("SQL files", "sql"), ("All files", "*")], base & ".sql", false,
     proc(paths: seq[string], cancelled: bool) =
@@ -3337,6 +3465,10 @@ proc chooseImportSql(app: TaboraApp) =
 
 proc compactDatabase(app: TaboraApp) =
   if not app.state.isOpen(): return
+  if not app.state.driver.capabilities.supportsVacuum:
+    app.window.showInfo($app.state.driver.kind &
+      " has no Compact Database (VACUUM) operation.", "Compact Database")
+    return
   let doVacuum = proc() =
     if not app.state.isOpen(): return
     try:
@@ -3352,6 +3484,10 @@ proc compactDatabase(app: TaboraApp) =
 
 proc integrityCheck(app: TaboraApp) =
   if not app.state.isOpen(): return
+  if not app.state.driver.capabilities.supportsIntegrityCheck:
+    app.window.showInfo($app.state.driver.kind &
+      " has no PRAGMA integrity_check operation.", "Integrity Check")
+    return
   try:
     let res = app.state.driver.query("PRAGMA integrity_check", @[], 100)
     var lines: seq[string]
@@ -3367,7 +3503,7 @@ proc integrityCheck(app: TaboraApp) =
 
 proc preferences(app: TaboraApp) =
   discard showFormDialog("Preferences",
-    "Browse page size, SQLite busy/query timeouts and default read-only opening. Timeouts apply to the open connection immediately; read-only applies to the next file opened.",
+    "Browse page size, busy/query timeouts and default read-only opening. Timeouts apply to the open connection immediately; read-only applies to the next file opened.",
     @[
       FormField(label: "Rows per page (25–5000)", value: $app.state.settings.pageSize),
       FormField(label: "Busy timeout (ms)", value: $app.state.settings.busyTimeoutMs,
@@ -3406,19 +3542,20 @@ proc preferences(app: TaboraApp) =
 
 proc documentation(app: TaboraApp) =
   showHelpDialog("Tabora Documentation", @[
-    ("Opening databases", "File > Open Database, Open Database Read-Only, or Ctrl+O. Use New Database for a new SQLite file. Read-only connections show their state in the status bar and disable grid/schema writes. URI filenames and busy/query timeouts are available through the driver/app open options."),
+    ("Opening databases", "File > Open Database selects SQLite, libSQL or DuckDB by file extension (.db/.sqlite/.libsql/.duckdb); File > Open as libSQL / Open Turso Remote Database / Open as DuckDB chooses the driver explicitly without fallback. Turso connects with a libsql:// URL and auth token; the token is hidden in the dialog, redacted from errors and only saved with owner-only permissions when Remember token is yes. Open Database Read-Only (or Ctrl+O) shows the connection state in the status bar and disables grid/schema writes. New Database creates a SQLite or libSQL file; New DuckDB Database creates a .duckdb file. URI filenames apply to SQLite only."),
     ("Browsing", "Select a table or view in the sidebar. Browse Data loads 200 rows per page; scrolling near the end appends the next page while Prev/Next still move between pages. Filter a specific column or all columns, sort ASC/DESC, and reset the loaded window on query changes. Insert, Edit Cell and Delete work when the table has a usable row key."),
-    ("Editing model", "Writes stay inside one SQLite transaction. Save Changes commits them; Revert Changes rolls them back. The status bar shows whether changes are uncommitted, and closing the window with pending changes prompts Save/Revert/Cancel. Tables support Add Column, Rename Column and Drop Column from Tools or the sidebar context menu. The Edit menu provides Undo, Redo, Cut, Copy, Paste and Select All for the focused text input."),
-    ("Execute SQL", "Ctrl+Enter runs the selection or statement at the caret; Ctrl+Shift+Enter / Execute All runs every statement as a script with per-statement classification. Long interactive statements run on a worker with a Cancel button that calls sqlite3_interrupt. Keywords, strings, comments, numbers, parameters and operators are syntax-highlighted. SELECT results are capped at 2,000 rows. Mutating statements join the same uncommitted transaction."),
+    ("Editing model", "Writes stay inside one driver transaction. Save Changes commits them; Revert Changes rolls them back. The status bar shows whether changes are uncommitted, and closing the window with pending changes prompts Save/Revert/Cancel. Tables support Add Column, Rename Column and Drop Column from Tools or the sidebar context menu. The Edit menu provides Undo, Redo, Cut, Copy, Paste and Select All for the focused text input."),
+    ("Execute SQL", "Ctrl+Enter runs the selection or statement at the caret; Ctrl+Shift+Enter / Execute All runs every statement as a script with per-statement classification. Long interactive statements run on a worker with a Cancel button that interrupts through the active driver (SQLite and DuckDB support interrupt; libSQL does not). Keywords, strings, comments, numbers, parameters and operators are syntax-highlighted. SELECT results are capped at 2,000 rows. Mutating statements join the same uncommitted transaction."),
     ("Import/export", "CSV import previews the file and supports delimiter, encoding, column mapping, header/headerless and type inference; CSV/SQL imports stream chunks from disk. CSV export supports table/delimiter/header/encoding; SQL dump supports schema/data/selective-table modes. Large operations show a progress dialog and can be cancelled; cancelled imports roll back and exports remove temporary output."),
     ("Preferences", "Rows per page, busy timeout, query timeout and default read-only opening are persisted and applied to opened connections."),
-    ("Limits", "Views and WITHOUT ROWID tables with composite keys are read-only in the grid. BLOBs are shown but not edited. Query timeouts interrupt runaway statements; explicit transaction-control statements in a script are honored as written. NimUI's sdl + pixie backend provides an in-window menu bar rather than a native OS menu, and uses in-window modal dialogs instead of multiple native windows.")
+    ("Limits", "Views, WITHOUT ROWID tables with composite keys (SQLite/libSQL) and DuckDB tables without a single-column primary key are read-only in the grid. BLOBs are shown but not edited. Query timeouts interrupt runaway statements; explicit transaction-control statements in a script are honored as written. NimUI's sdl + pixie backend provides an in-window menu bar rather than a native OS menu, and uses in-window modal dialogs instead of multiple native windows.")
   ])
 
 proc about(app: TaboraApp) =
   showAboutDialog(AppVersion,
     "A native desktop database browser and editor built with Nim and NimUI.\n" &
-    "SQLite is the tested driver. libSQL, DuckDB and Turso are planned, not claimed.")
+    "Tested drivers: SQLite, local libSQL (libsql-c 0.3.4) and DuckDB 1.5.2.\n" &
+    "Turso remote (libsql-c 0.3.4) is implemented but not verified against a real Turso database, so it is not claimed.")
 
 proc chooseRecent(app: TaboraApp, path: string) =
   let index = app.state.settings.recentIndex(path)
@@ -3433,7 +3570,7 @@ proc chooseRecent(app: TaboraApp, path: string) =
   of rosSuccess:
     if configError.len > 0:
       app.window.showInfo(configError, "Recent Databases")
-    app.openConfiguredDatabase(opened.path, false)
+    app.openConfiguredDatabase(opened.path, false, detectKind = true)
   of rosFileNotFound, rosBookmarkInvalid:
     var message = opened.message
     if configError.len > 0:
@@ -3483,6 +3620,10 @@ proc makeWindowActions(self: TaboraApp): WindowActions =
   result.onOpenDatabase = proc() = self.chooseOpen()
   result.onOpenReadOnlyDatabase = proc() = self.chooseOpenReadOnly()
   result.onNewDatabase = proc() = self.chooseNew()
+  result.onOpenLibSqlDatabase = proc() = self.chooseOpenAs(dkLibSQL)
+  result.onOpenTursoDatabase = proc() = self.chooseOpenTurso()
+  result.onOpenDuckDbDatabase = proc() = self.chooseOpenAs(dkDuckDB)
+  result.onNewDuckDbDatabase = proc() = self.chooseNewAs(dkDuckDB)
   result.onOpenRecent = proc(path: string) = self.chooseRecent(path)
   result.onClearRecent = proc() = self.clearRecent()
   result.onCloseDatabase = proc() = self.closeWithPrompt(proc() = discard)

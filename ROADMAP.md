@@ -95,64 +95,131 @@ gaps are documented, not claimed.
 
 ---
 
-## Milestone 2 — libSQL (local) [ ]
+## Milestone 2 — libSQL (local) [x]
 
 Development order: SQLite first, then local libSQL.
 
-- [ ] Investigate maintained Nim bindings and libSQL's official C API.
-- [ ] Decide between the libSQL C client and the `libsql-sqlite3` compatibility layer based on
-      transaction, local-file, encryption and API coverage.
-- [ ] Add a **separate** `database/libsql/` driver; do not alias SQLite.
-- [ ] Load the libSQL library explicitly; report a clear error if unavailable.
-- [ ] Reuse shared schema/result types and UI only where semantics match.
-- [ ] Test against a real local libSQL database file:
+- [x] Investigate maintained Nim bindings and libSQL's official C API.
+      Selected the Nimble `libsql` package (`nim-community/libsql`, MIT) wrapping
+      `tursodatabase/libsql-c` v0.3.4, including the `de6d0bd` remote-only path fix
+      (`desc.path` is left unset when a remote URL is used).
+- [x] Decide between the libSQL C client and the `libsql-sqlite3` compatibility layer based on
+      transaction, local-file, encryption and API coverage: the official libSQL C client is used
+      directly; it covers local files, encryption and remote Turso URLs.
+- [x] Add a **separate** `database/libsql/` driver; do not alias SQLite.
+- [x] Load the libSQL library explicitly; report a clear error if unavailable.
+      `liblibsql.dylib`/`.so`/`.dll` is required and bundled in the macOS `.app`.
+- [x] Reuse shared schema/result types and UI only where semantics match
+      (`database/sqlite_sql.nim` pure-SQL helpers, not the SQLite C driver).
+- [x] Test against a real local libSQL database file (`tests/libsql_driver_test.nim`):
   - connection/open
   - schema inspection
   - query results
   - insert/update/delete
-  - commit/rollback
-- [ ] Document differences (e.g. encryption, embedded replicas, unsupported PRAGMAs).
+  - commit/rollback (plus savepoints, integrity check, VACUUM, read-only)
+- [x] Document differences: no URI filenames, no `interrupt` API in libsql-c 0.3.4,
+      no column collation metadata via the C API, local read-only enforced with
+      `PRAGMA query_only = ON` and driver guards. Encryption/embedded replicas are
+      available in the library but not exposed in the UI yet.
 
-Exit gate: all four capability checks pass against a real local libSQL database. Until then the
-About dialog and connection UI say "SQLite only".
+Exit gate: all four capability checks pass against a real local libSQL database. Verified on
+macOS arm64 with `libsql-c` v0.3.4; the About dialog and connection UI now name libSQL.
 
 ---
 
-## Milestone 3 — DuckDB [ ]
+## Milestone 3 — DuckDB [x]
 
-- [ ] Evaluate the official DuckDB C API and maintained Nim bindings.
-- [ ] Pin a DuckDB library version for macOS/Linux/Windows.
-- [ ] Implement `database/duckdb/` with its own connection and transaction semantics.
-- [ ] Map schema metadata (tables, views, columns, PK/FK where available).
-- [ ] Reuse the result grid and SQL editor; keep DuckDB-specific SQL behavior in the driver.
-- [ ] Test against a real `.duckdb` file:
+- [x] Evaluate the official DuckDB C API and maintained Nim bindings.
+      Selected the Nimble `duckdb` package (`nimbase/duckdb-nim`, MIT) for its complete
+      low-level C bindings (prepared statements, interrupt, config, result values).
+- [x] Pin a DuckDB library version for macOS/Linux/Windows: `libduckdb` 1.5.2
+      (`libduckdb-osx-universal.zip`, `libduckdb-linux-amd64.zip`, etc.).
+- [x] Implement `database/duckdb/` with its own connection and transaction semantics.
+- [x] Map schema metadata (tables, views, columns, PK/FK, CHECK, indexes) from
+      `duckdb_tables()`, `duckdb_views()`, `information_schema.columns`,
+      `duckdb_constraints()` and `duckdb_indexes()`.
+- [x] Reuse the result grid and SQL editor; keep DuckDB-specific SQL behavior in the driver.
+- [x] Test against a real `.duckdb` file (`tests/duckdb_driver_test.nim`):
   - connection
   - schema
-  - analytical queries
+  - analytical queries (GROUP BY, SUM, window functions)
   - insert/update/delete
-  - transaction behavior
-- [ ] Document unsupported SQLite-isms (PRAGMA, VACUUM, rowid editing).
+  - transaction behavior (commit/rollback), VACUUM, read-only, result cap
+- [x] Document unsupported SQLite-isms: no `SAVEPOINT`, no `PRAGMA integrity_check`,
+      no `rowid`, no triggers, no `last_insert_rowid`, no SQLite URI filenames,
+      DECIMAL/HUGEINT/DATE/TIMESTAMP/list/struct values render as exact text,
+      grid edits require a single-column primary key, and `PRAGMA defer_foreign_keys`
+      is not used during imports.
 
-Exit gate: tested against a real DuckDB database; no SQLite-only assumptions in the shared UI.
+Exit gate: tested against a real DuckDB database; no SQLite-only assumptions in the shared UI
+(capability flags gate savepoints, VACUUM, integrity check, triggers, column edits, indexes and
+import PRAGMAs).
 
 ---
 
-## Milestone 4 — Turso (remote libSQL) [ ]
+## Milestone 4 — Turso (remote libSQL) [~]
 
 This milestone is gated on a supported client library. Implementing the remote protocol by hand
-is explicitly out of scope.
+is explicitly out of scope. The client, credential storage, connection UI, and driver are in
+place, but **none of the remote operations are claimed until they pass against a real Turso
+database**.
 
-- [ ] Select a supported libSQL/Turso client or protocol library with a clear license and
-      cross-platform story.
-- [ ] Define credential storage that does not log secrets; reuse the OS config location with
+- [x] Select a supported libSQL/Turso client or protocol library with a clear license and
+      cross-platform story: the Nimble `libsql` package (`libsql-c` v0.3.4, MIT) exposes
+      `remoteDbConfig(url, authToken)` against the official libSQL C client.
+- [x] Define credential storage that does not log secrets; reuse the OS config location with
       restricted permissions where possible.
-- [ ] Implement connection, schema, query, and supported mutations against a real Turso database.
-- [ ] Surface network/auth/timeout errors explicitly; never silently fall back to local SQLite.
-- [ ] Document latency, transaction and data-type differences.
-- [ ] Test offline/error states and token expiry.
+      `src/app/turso_credentials.nim` stores remembered URL + token in
+      `<config>/tabora/turso_credentials.json` with owner-only permissions (0600 file, 0700
+      directory), never logs tokens, shows the token as a masked field, and redacts it from
+      driver error messages (`redactSecret`). Tokens stay in memory unless "Remember token" is
+      selected; unchecking it removes any saved token for that URL after a successful open.
+- [x] Add an env-gated remote capability gate (`tests/turso_cloud_test.nim`): skipped by
+      `nimble test` when credentials are absent, and run via `nimble testCloud` with
+      `TURSO_URL`/`TURSO_TOKEN` (`-d:requireCloud` fails if they are missing). It covers
+      connection, schema inspection, parameterized values, paging/filter/sort, row edits,
+      transaction commit/rollback, savepoints inside explicit transactions, explicit errors,
+      wrong-token rejection (skipped only with `TURSO_LOCAL_NOAUTH=1`), unreachable endpoint,
+      token redaction and the headless app connection/status/browse path. Optional
+      `TURSO_EXPIRED_TOKEN` / `TURSO_READONLY_TOKEN` add expiry and read-only write-rejection
+      checks.
+- [x] Verify the remote driver and headless app path against a local libSQL server with the same
+      JWT auth mechanism Turso uses (`sqld 0.24.32`, `--auth-jwt-key-file`,
+      `http://127.0.0.1:8081`): connect, schema, DML, paging/filter/sort, row edits,
+      transactions, savepoints inside explicit `BEGIN`, wrong/expired/read-only token rejection,
+      unreachable endpoint, token redaction, status bar and table browse all passed via
+      `nimble testCloud`. This validates the Hrana + JWT auth path, not hosted Turso cloud
+      TLS/provisioning/latency. Finding: `sqld` auto-commits bare top-level `SAVEPOINT` between
+      Hrana HTTP requests; Tabora's write/import paths always use savepoints inside an explicit
+      transaction and are unaffected.
+- [~] Implement connection, schema, query, and supported mutations against a real Turso database.
+      Connection UI (`File > Open Turso Remote Database...`), `dkTurso` driver on
+      `libsql.remoteDbConfig`, schema/SQL reuse, and capability gating are implemented and
+      validated end to end against JWT-auth local `sqld` (missing token, unsupported URL,
+      create/read-only/URI rejection, no fallback to SQLite). The hosted Turso cloud instance
+      itself is still **unverified**.
+- [~] Surface network/auth/timeout errors explicitly; never silently fall back to local SQLite.
+      Driver opens with a `SELECT 1` round trip, prefixes remote failures with
+      `Turso remote error:` and never falls back; local validation/no-fallback paths are covered
+      by `tests/turso_test.nim`, and wrong/expired/read-only token, unreachable endpoint and
+      token redaction paths are covered by `tests/turso_cloud_test.nim` against JWT-auth local
+      `sqld`. Real hosted TLS and timeout semantics remain unverified.
+- [ ] Document latency, transaction and data-type differences (requires real measurements).
+- [~] Test offline/error states and token expiry.
+      Local validation, corrupted credential files and owner-only permission checks are covered;
+      the gate against JWT-auth local `sqld` verifies wrong/expired/read-only token rejection and
+      unreachable endpoints. A temporary mid-session outage probe (`tests/tmp/offline_probe.nim`)
+      showed that a server restart leaves the existing Hrana baton invalid
+      (`status=400 Bad Request, body=Received an invalid baton`), while closing and reopening the
+      connection recovers cleanly; error messages never leaked the token. Hosted Turso token
+      expiry/rotation and mid-session network drops remain unverified.
 
 Exit gate: connection/schema/query/data operations tested against a real remote Turso database
-using the supported client.
+using the supported client. **Not claimed**: no real hosted Turso remote database or auth token was
+available in this environment. The remote UI/driver exists behind conservative capability flags
+(VACUUM, integrity check, read-only and deferred FKs disabled), the full JWT-auth `sqld` gate
+passed, `nimble testCloud` is ready to run the same gate against hosted Turso once
+`TURSO_URL`/`TURSO_TOKEN` are provided, and the verification matrix marks Turso as unverified.
 
 ---
 
@@ -260,13 +327,18 @@ using the supported client.
 
 | Capability | SQLite | libSQL | DuckDB | Turso |
 |---|---|---|---|---|
-| Open/connect | tested | — | — | — |
-| Schema inspection | tested | — | — | — |
-| SQL execution | tested | — | — | — |
-| Browse/paging | tested | — | — | — |
-| Insert/update/delete | tested | — | — | — |
-| Transactions | tested | — | — | — |
-| Integrity check | tested | — | — | — |
-| Compact/vacuum | tested | — | — | — |
+| Open/connect | tested | tested | tested | unverified |
+| Schema inspection | tested | tested | tested | unverified |
+| SQL execution | tested | tested | tested | unverified |
+| Browse/paging | tested | tested | tested | unverified |
+| Insert/update/delete | tested | tested | tested | unverified |
+| Transactions | tested | tested | tested | unverified |
+| Integrity check | tested | tested | n/a (no such operation) | n/a (disabled for remote) |
+| Compact/vacuum | tested | tested | tested | n/a (disabled for remote) |
+| Interrupt/cancel | tested | n/a (no libsql-c API) | tested | n/a (no libsql-c API) |
 
-`—` means not implemented and not claimed.
+`—` means not implemented and not claimed. `unverified` means implemented in the driver/UI but
+not yet exercised against a real instance, so it is **not claimed** (for Turso, the full
+capability gate passed against a local `sqld` with JWT auth, but no hosted Turso cloud instance
+was available). `n/a` means the engine has no equivalent operation (or the operation is
+deliberately disabled for that driver); the UI disables or reports it explicitly.

@@ -1,13 +1,17 @@
 # Tabora — Implementation Plan
 
-Status: **Phase 1 verified; SQLite MVP and Milestone 5 polish implemented.**
+Status: **Phase 1 verified; SQLite MVP and Milestone 5 polish implemented; local libSQL
+(Milestone 2) and DuckDB (Milestone 3) implemented and verified against real databases.**
 Updated to the upstream NimUI revision pinned in `tabora.nimble` (`ad0db46`, PR #9 merged:
 proper `nimui` package layout with unified `import nimui`, upstream HiDPI, styled text spans,
 bold fonts, text edit commands, close/scale hooks, dirty-rectangle rendering, native multi-window
 support and merged lifecycle fixes, strict Nimble dependency pins, and theme assets moved under
 `src/assets` so Nimble installs them and NimUI embeds them at compile time; Tabora no longer
-copies theme assets into `resources/`). libSQL, DuckDB and Turso are planned but **not
-implemented or claimed** yet. See `ROADMAP.md` for the database expansion order.
+copies theme assets into `resources/`). Turso remote (Milestone 4) now has credential storage,
+a connection dialog, a capability-gated remote driver, and an env-gated remote capability
+gate (`nimble testCloud`); the remote path passed against local `sqld 0.24.32` with JWT auth,
+but it is **not verified against a hosted Turso cloud database and is not claimed**. See `ROADMAP.md` for
+the database expansion order and the per-driver verification matrix.
 
 Tabora is a native desktop database browser/editor built with **NimUI** (Nim port of HaxeUI).
 Rendering is SDL3 + Pixie (CPU raster). It is not a web app and has no browser UI.
@@ -133,6 +137,12 @@ by choice (full-value transaction editing), rather than inline cell editors/row 
   filter icons are documented user-provided SVG-derived artwork.
 - Bundled UI font: SIL Open Font License 1.1; license text is in `resources/fonts/`.
 - SQLite: public domain.
+- `libsql` Nimble package (`nim-community/libsql`, MIT) wrapping `libsql-c` v0.3.4 (MIT):
+  pinned native `liblibsql.dylib` downloaded by `nimble vendorLibs` into `build/vendor/libsql`.
+- `duckdb` Nimble package (`nimbase/duckdb-nim`, MIT) wrapping DuckDB v1.5.2 (MIT):
+  pinned native `libduckdb.dylib` and `duckdb.h` downloaded by `nimble vendorLibs` into
+  `build/vendor/duckdb`. Both dylibs are bundled into the macOS `.app` by
+  `nimpacker/post_build.nims`.
 
 ---
 
@@ -171,21 +181,28 @@ by choice (full-value transaction editing), rather than inline cell editors/row 
 src/
   tabora.nim                    application entry point
   app/
-    application.nim             composition root + SQLite actions
+    application.nim             composition root + driver-aware UI/DB actions
     state.nim                   UI-independent application state
     recent.nim                  recent databases, preferences, SQL history (JSON)
+    turso_credentials.nim       Turso URL/token store (owner-only perms, secret redaction)
     sql_text.nim                SQL splitting and statement-at-caret helpers
     sql_highlight.nim           allocation-free SQL tokenizer for styled spans
     security_scoped_bookmarks.nim  macOS security-scoped file bookmarks
   database/
-    types.nim                   DbValue, schema, query result, DbError
-    driver.nim                  small driver contract (4 future targets)
+    types.nim                   DbValue, schema, query result, DbError, driver-aware key/value helpers
+    driver.nim                  driver contract + DriverCapabilities (4 targets)
     identifiers.nim, records.nim  shared SQL construction helpers
+    sqlite_sql.nim              pure SQL parsing helpers shared by SQLite and libSQL
+    factory.nim                 driver construction by DriverKind + extension detection
     csv.nim                     CSV encode/parse helpers
     dump.nim                    SQL literal/dump helpers
     sqlite/
       raw.nim                   explicit SQLite C API bindings
       driver.nim                SQLite driver: open/query/schema/transactions
+    libsql/
+      driver.nim                local libSQL + Turso remote (`dkTurso`) driver on libsql-c 0.3.4
+    duckdb/
+      driver.nim                DuckDB driver on `nimbase/duckdb-nim` + libduckdb 1.5.2
   ui/
     main_window.nim             shell construction + view updates + context menus + Edit commands
     theme.nim                   Tabora CSS overrides (Source Sans 3 regular/bold, monospace SQL)
@@ -195,6 +212,9 @@ src/
 resources/                      icons (logical + @2x), Source Sans 3, licenses
 tests/
   db_test.nim                   real SQLite integration tests
+  libsql_driver_test.nim        real local libSQL integration tests
+  duckdb_driver_test.nim        real DuckDB integration tests
+  turso_test.nim                Turso credentials, redaction, validation and no-fallback tests
   sql_text_test.nim             statement splitting + cursor statement selection
   sql_highlight_test.nim        SQL tokenizer spans and quoting rules
   sql_highlight_perf_test.nim   large-script highlighting latency/scaling
@@ -216,15 +236,20 @@ examples/
   sample.sql                    demo schema/data (recreated by `nimble sampleDb`)
 nimpacker/
   meta.nims, post_build.nims
-tabora.nimble                 dependencies, app metadata and `nimble macos` task
+tabora.nimble                 dependencies, `vendorLibs`, `sampleDb`, `test` and `macos` tasks
 ```
 
 Rules enforced by the implementation:
 
-- UI code never imports SQLite bindings.
+- UI code never imports any database driver or C binding.
 - Database code never imports UI modules.
-- Every user value is bound with `sqlite3_bind_*`; identifiers are quoted separately.
-- Every SQLite failure becomes an explicit `DbError` with the SQLite message and code.
+- Every user value is bound with the active driver's bind API; identifiers are quoted separately.
+- Every driver failure becomes an explicit `DbError` with the engine message and code.
+- `DriverCapabilities` gates engine-specific UI actions; unsupported operations are disabled or
+  reported explicitly instead of silently falling back to SQLite semantics.
+- Driver selection by `DriverKind` is explicit with no silent fallback; `.duckdb`/`.ddb` and
+  `.libsql` are detected by extension, everything else defaults to SQLite unless chosen in the
+  File menu.
 - Large tables use `LIMIT/OFFSET` pages with a hybrid interaction: Prev/Next navigate pages
   (fetching on demand) while scrolling near the end appends the next page to the grid.
   Filtering and table switches reset the loaded window; arbitrary SQL results are capped at
@@ -239,19 +264,31 @@ Rules enforced by the implementation:
 
 ### 3.1 Driver contract
 
-`database/driver.nim` exposes only what all four targets can reasonably provide:
+`database/driver.nim` exposes the common contract plus a `DriverCapabilities` flag set:
 
-- open / openWithOptions (read-only, URI, busy/query timeout) / close / `isOpen`
+- `open` / `openWithOptions` (read-only, URI, busy/query timeout, `kind`) / `close` / `isOpen`
 - `query(statement, params, maxRows)` → columns, rows, elapsed time, truncated flag
 - `execute(statement, params)` → affected rows, last insert rowid
 - `isReadOnlyStatement()` and `interrupt()`
 - `readSchema()` → tables, views, indexes, triggers, columns, generated/hidden columns, strict/checks/
   collations, expression-index terms, foreign keys
 - `begin` / `commit` / `rollback` / `inTransaction`
+- `capabilities: DriverCapabilities` (savepoints, vacuum, integrity check, URI filenames, interrupt,
+  triggers, generated columns, ALTER COLUMN, deferred FKs, CREATE INDEX, rowid, read-only open,
+  transactions, remote)
 
-SQLite is the only implemented driver. libSQL will be a separate driver using libSQL's own
-library/API, not a rebranded SQLite driver. DuckDB and Turso will preserve this contract where
-their capabilities genuinely match; unsupported operations will be reported explicitly.
+SQLite, local libSQL and DuckDB are implemented as separate drivers using their own
+libraries/APIs — libSQL is **not** a rebranded SQLite driver. Shared pure SQL parsing helpers
+live in `database/sqlite_sql.nim`; driver-aware key expressions (`keyExpressionFor`) and value
+parsing (`parseDbValue`) avoid SQLite-only assumptions such as `rowid` or lossy numeric coercion.
+Capabilities that an engine lacks (for example DuckDB `SAVEPOINT` / `integrity_check` / `rowid`,
+or libSQL URI filenames / query interrupt) are disabled in the UI or raise an explicit `DbError`.
+Turso remote reuses the libSQL driver with `kind = dkTurso` and `libsql.remoteDbConfig`, with
+conservative capabilities (remote VACUUM, integrity check, read-only opening and deferred FKs
+disabled). Its open path validates URL/token locally, performs a `SELECT 1` round trip, redacts
+the token from errors and never falls back to a local file. The Hrana/JWT path passed against
+local `sqld` (including wrong/expired/read-only tokens and reopen after a server restart), but
+hosted Turso behavior remains unverified until tested against a real Turso cloud database.
 
 ---
 
@@ -323,9 +360,9 @@ Explicit non-goals for the SQLite MVP:
 | Target | Status | Approach |
 |---|---|---|
 | SQLite | Implemented and tested | SQLite C API through explicit Nim bindings |
-| libSQL (local) | Not started | Investigate libSQL C API and its SQLite compatibility layer; separate driver and separate dynamic library. Do not silently use system SQLite. |
-| DuckDB | Not started | Official DuckDB C API with a pinned library; analytical schema/result UI reuse where semantics match. |
-| Turso (remote) | Not started | Must use a supported libSQL/Turso client or protocol library; no hand-written Hrana/HTTP protocol. Network/auth/error semantics documented before claiming support. |
+| libSQL (local) | Implemented and tested | Nimble `libsql` (`nim-community/libsql`, MIT) wrapping `libsql-c` 0.3.4; separate driver, separate pinned `liblibsql.dylib`, no silent fallback to system SQLite |
+| DuckDB | Implemented and tested | Nimble `duckdb` (`nimbase/duckdb-nim`, MIT) wrapping official DuckDB C API 1.5.2; separate driver, pinned `libduckdb.dylib`, capability-gated UI |
+| Turso (remote) | Connection layer and credential storage implemented; full gate passed against JWT-auth local `sqld`; **hosted cloud not verified or claimed** | `libsql` Nimble package `remoteDbConfig` inside the libSQL driver (`dkTurso`); `Open Turso Remote Database...` dialog; tokens masked, redacted and stored owner-only only when remembered; conservative capability flags. Pending a hosted Turso database/token for the capability gate. No hand-written Hrana/HTTP protocol. |
 
 The common UI reuses schema/result models only where capabilities genuinely match. Database-
 specific SQL and transaction behavior stays in each driver.
@@ -338,6 +375,23 @@ Automated:
 
 - `tests/db_test.nim`: create a real database file, create schema, insert/update/delete, query,
   page/filter, verify schema metadata, verify transaction commit/rollback, verify errors are raised.
+- `tests/libsql_driver_test.nim`: real local libSQL database — open/create, schema inspection,
+  parameterized values, paging/filtering, row edits, transactions/savepoints, integrity check,
+  vacuum, read-only enforcement, missing files and URI-filename rejection.
+- `tests/duckdb_driver_test.nim`: real DuckDB database — open/create, catalog schema inspection,
+  analytical queries, prepared binding, single-column-PK row edits, transactions, VACUUM,
+  interrupt, read-only opening, explicit unsupported-operation errors and row cap.
+- `tests/turso_test.nim`: Turso credential file round trips, owner-only permissions, malformed
+  file handling, secret redaction, URL validation, conservative driver capabilities and explicit
+  validation errors without falling back to SQLite (no remote server is contacted).
+- `tests/turso_cloud_test.nim` / `nimble testCloud`: env-gated remote capability gate
+  (`TURSO_URL`, `TURSO_TOKEN`; skipped by default, fails under `-d:requireCloud` if missing):
+  connection, schema, parameterized values, paging/filter/sort, row updates/deletes,
+  transactions, savepoints inside explicit transactions, explicit errors, wrong-token rejection,
+  unreachable endpoint, token redaction and headless app status/browse. Optional
+  `TURSO_EXPIRED_TOKEN` / `TURSO_READONLY_TOKEN` add expiry and read-only write-rejection checks,
+  and `TURSO_LOCAL_NOAUTH=1` skips the wrong-token check on an auth-less dev server. A full run
+  against local `sqld 0.24.32` with `--auth-jwt-key-file` passed all checks including auth.
 - `tests/import_export_test.nim`, `tests/schema_ui_test.nim`, `tests/large_table_test.nim`,
   `tests/polish_ui_test.nim` and `tests/window_lifecycle_test.nim`: import/export round trips,
   schema editing and revert, 100k-row bounded loading, context menus, SQL gutter/history,
@@ -347,10 +401,15 @@ Automated:
 - `tests/render_hidpi_test.nim`: headless UI render at 2× (2400×1600 and 1800×1200), writing
   PNGs to `/tmp` for visual inspection without a window.
 - `TABORA_SCREENSHOT=/path/to/out.png build/tabora`: capture the native framebuffer at startup.
+- `nimble vendorLibs` downloads pinned `liblibsql.dylib` (libsql-c 0.3.4) and
+  `libduckdb.dylib` + `duckdb.h` (DuckDB 1.5.2) into `build/vendor/`; `config.nims`
+  honors `TABORA_LIBSQL_LIB` / `TABORA_DUCKDB_LIB` overrides and adds include/library/rpath
+  flags. Run downloads behind the local proxy if GitHub is slow.
 - `nimpacker build --target macos --release --icon=resources/icons/128/sqlite.png`
   (also exposed as `nimble macos`): produce `build/macos/Release/Tabora.app`;
-  `nimpacker/post_build.nims` copies resources, bundles `libSDL3.dylib` and its
-  license, installs the launcher, then signs and verifies the bundle.
+  `nimpacker/post_build.nims` copies resources, bundles `libSDL3.dylib`,
+  `liblibsql.dylib` and `libduckdb.dylib` with their licenses, installs the launcher,
+  then signs and verifies the bundle.
 
 Manual on macOS:
 
@@ -383,7 +442,12 @@ No platform is called supported until it has been built and exercised.
 | Oxygen icons | Yes |
 | Open a real SQLite database | Yes |
 | Show real schema and table data | Yes |
-| UI/database separation | Yes (`ui/` never imports SQLite) |
+| UI/database separation | Yes (`ui/` never imports any database driver) |
+| Open a real local libSQL database | Yes (driver + UI menus; see `ROADMAP.md` matrix) |
+| Open a real DuckDB database | Yes (driver + UI menus; see `ROADMAP.md` matrix) |
+| Connect to a real remote Turso database | Implemented and gate-verified against JWT-auth local `sqld`; **hosted cloud not verified or claimed** (pending real instance) |
 
-Only SQLite is claimed. libSQL, DuckDB and Turso remain roadmap work until each passes the
-connection/schema/query/data-operation tests against a real database.
+SQLite, local libSQL and DuckDB pass the connection/schema/query/data-operation tests against
+real databases and are claimed. Turso remote has a connection dialog, credential storage and a
+capability-gated driver, and passes the same gate against a local `sqld` with JWT authentication,
+but remains unverified and unclaimed against hosted Turso until a real cloud instance is tested.

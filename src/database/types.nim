@@ -115,13 +115,26 @@ proc dbBlob*(value: seq[byte]): DbValue = DbValue(kind: dbBlob, blobVal: value)
 
 proc isNull*(value: DbValue): bool {.inline.} = value.kind == dbNull
 
-proc parseDbValue*(column: ColumnInfo, text: string, explicitNull: bool): DbValue =
+proc parseDbValue*(column: ColumnInfo, text: string, explicitNull: bool,
+                   kind: DriverKind = dkSQLite): DbValue =
   ## Convert editor text using the column's declared affinity. Raises ValueError
   ## for malformed input; callers present that as a validation error.
   if explicitNull or text.len == 0:
     return dbNullValue()
 
   let t = column.declaredType.toUpperAscii()
+  if kind == dkDuckDB:
+    # DuckDB has exact decimal, hugeint and boolean types that do not fit the
+    # 64-bit integer / float64 value model without losing precision.
+    if "HUGEINT" in t or "DECIMAL" in t or "NUMERIC" in t or
+       "BOOL" in t or "DATE" in t or "TIME" in t or "UUID" in t or
+       "INTERVAL" in t or "LIST" in t or "STRUCT" in t or "MAP" in t:
+      return dbText(text)
+    if "UTINYINT" in t or "USMALLINT" in t or "UINTEGER" in t or "UBIGINT" in t:
+      let u = parseBiggestUInt(text)
+      if u <= uint64(high(int64)):
+        return dbInt(int64(u))
+      return dbText(text)
   if "INT" in t:
     return dbInt(int64(parseBiggestInt(text)))
   if "REAL" in t or "FLOA" in t or "DOUB" in t or "NUMERIC" in t or "DECIMAL" in t:
@@ -136,6 +149,19 @@ proc newDbError*(message: string, code: int = 0, sql: string = ""): ref DbError 
   e.code = code
   e.sql = sql
   e
+
+proc redactSecret*(message, secret: string): string =
+  ## Keep credentials out of messages shown or logged by the application.
+  if message.len == 0 or secret.len == 0: return message
+  message.replace(secret, "[redacted]")
+
+proc isSupportedTursoUrl*(url: string): bool =
+  ## Remote libSQL URLs accepted by libsql-c: libsql://, http(s):// and ws(s)://.
+  let value = url.strip()
+  for scheme in ["libsql://", "https://", "http://", "ws://", "wss://"]:
+    if value.len > scheme.len and value[0 ..< scheme.len].toLowerAscii() == scheme:
+      return true
+  false
 
 proc schemaTable*(schema: Schema, name: string): TableInfo =
   for t in schema.tables:
@@ -152,15 +178,26 @@ proc primaryKeyColumns*(table: TableInfo): seq[string] =
   keys.sort(proc(a, b: (int, string)): int = cmp(a[0], b[0]))
   for k in keys: result.add k[1]
 
-proc keyExpression*(table: TableInfo): string =
+proc keyExpressionFor*(table: TableInfo, kind: DriverKind): string =
   ## SQL expression used to address a row. Empty means the table cannot be edited
-  ## safely through this UI.
+  ## safely through this UI. Rowid is a SQLite/libSQL concept; DuckDB has no
+  ## stable rowid, so only a single-column primary key is editable there.
   if table.isView: return ""
-  if not table.withoutRowid:
-    return "rowid"
+  case kind
+  of dkSQLite, dkLibSQL, dkTurso:
+    if not table.withoutRowid:
+      return "rowid"
+  of dkDuckDB:
+    discard
   let pks = table.primaryKeyColumns()
   if pks.len == 1:
     return "\"" & pks[0].replace("\"", "\"\"") & "\""
   ""
 
+proc keyExpression*(table: TableInfo): string =
+  ## SQLite-compatible default kept for the shared browse helpers.
+  keyExpressionFor(table, dkSQLite)
+
 proc hasEditableKey*(table: TableInfo): bool = keyExpression(table).len > 0
+proc hasEditableKey*(table: TableInfo, kind: DriverKind): bool =
+  keyExpressionFor(table, kind).len > 0

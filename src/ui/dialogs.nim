@@ -12,6 +12,7 @@ import nimui/containers/dialogs/dialog
 import nimui/containers/dialogs/dialog_button
 import nimui/events/mouse_event
 import nimui/styles/composite_style_sheet
+import nimui/util/variant
 
 type
   ProgressDialog* = ref object
@@ -27,6 +28,7 @@ type
     placeholder*: string
     hint*: string
     multiline*: bool
+    password*: bool
 
 proc showFormDialog*(title, description: string, fields: seq[FormField],
                      onOk: proc(values: seq[string])): Dialog =
@@ -70,6 +72,7 @@ proc showFormDialog*(title, description: string, fields: seq[FormField],
       tf.id = "formField" & $i
       tf.width = px(450.0)
       if field.placeholder.len > 0: tf.placeholder = field.placeholder
+      if field.password: tf.behaviours.set("password", toVariant(true))
       discard row.addComponent(tf)
       inputs.add tf
 
@@ -196,12 +199,12 @@ proc showAboutDialog*(version, detail: string) =
   textCol.customStyle.verticalSpacing = some(5.0)
   let name = newLabel("Tabora " & version)
   name.addClass("empty-title")
-  let what = newLabel("Database Browser & Editor for SQLite")
+  let what = newLabel("Database Browser & Editor for SQLite, libSQL and DuckDB")
   what.addClass("form-label")
   let body = newLabel(wrapWords(detail, 56))
   body.addClass("form-hint")
   body.width = px(400.0)
-  let licenses = newLabel("NimUI (MIT) · SQLite (public domain) · Oxygen Icons (LGPL-3.0+)")
+  let licenses = newLabel("NimUI (MIT) · SQLite (public domain) · libsql-nim (MIT) · duckdb-nim (MIT) · Oxygen Icons (LGPL-3.0+)")
   licenses.addClass("form-hint")
   licenses.width = px(400.0)
   discard textCol.addComponent(name)
