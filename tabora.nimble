@@ -8,7 +8,7 @@ srcDir        = "src"
 bin           = @["tabora"]
 
 requires "nim >= 2.2.0"
-requires "https://github.com/ghazalialshafi/nimui#ad0db463147cd1203b095d3f7a2b9707fed43d17"
+requires "https://github.com/ghazalialshafi/nimui#e507ea2d82a8b76f0c7b7cf962bcc75a04f50a4f"
 requires "libsql >= 0.1.0"
 requires "duckdb >= 0.1.1"
 
