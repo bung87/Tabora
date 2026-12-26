@@ -57,6 +57,8 @@ proc newDataGrid*(model: GridModel, id: string, className: string): TableView =
 
   let header = newHeader()
   header.percentWidth = some(100.0)
+  header.columnsResizable = true
+  header.columnsReorderable = true
   discard result.addComponent(header)
 
   for spec in model.columns:

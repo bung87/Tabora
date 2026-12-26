@@ -1,0 +1,15 @@
+--- a/src/nimui/containers/header.nim	2026-12-26 11:57:27
++++ b/src/nimui/containers/header.nim	2026-12-26 11:57:27
+@@ -46,9 +46,11 @@
+   for child in self.component.childComponents:
+     if child.includeInLayout and child.height() > maxH:
+       maxH = child.height()
++  if maxH <= 0: return
++
+   for child in self.component.childComponents:
+     if child of Column and child.includeInLayout:
+-      child.height = maxH
++      child.componentHeight = maxH
+ 
+ proc newHeaderBuilder*(header: Header): HeaderBuilder =
+   HeaderBuilder(component: header)
